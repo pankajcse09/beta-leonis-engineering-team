@@ -1,0 +1,669 @@
+import { useCallback, useEffect, useState } from "react";
+
+import {
+  Activity,
+  AlertCircle,
+  Bot,
+  CheckCircle2,
+  ChevronRight,
+  Clock3,
+  Code2,
+  Cloud,
+  Command,
+  FileText,
+  LayoutDashboard,
+  ListTodo,
+  Network,
+  RefreshCw,
+  ShieldCheck,
+  TestTube2,
+  Wifi,
+  WifiOff,
+} from "lucide-react";
+
+import {
+  getActivityEvents,
+  getAgents,
+  getHealth,
+  getMonitor,
+  getTasks,
+  type ActivityEvent,
+  type Agent,
+  type MonitorOverview,
+  type Task,
+} from "./api";
+
+import "./App.css";
+
+type Page = "overview" | "agents" | "tasks";
+
+const iconMap: Record<string, typeof Bot> = {
+  product_manager: FileText,
+  solution_architect: Network,
+  developer: Code2,
+  code_reviewer: ShieldCheck,
+  qa_engineer: TestTube2,
+  devops_engineer: Cloud,
+};
+
+function StatusBadge({ status }: { status: string }) {
+  const normalized = status.toLowerCase();
+
+  const className = [
+    "status-badge",
+    normalized.replaceAll("_", "-"),
+  ].join(" ");
+
+  return (
+    <span className={className}>
+      <span className="status-dot" />
+      {normalized.replaceAll("_", " ")}
+    </span>
+  );
+}
+
+function MetricCard({
+  label,
+  value,
+  detail,
+  icon: Icon,
+  tone,
+}: {
+  label: string;
+  value: number;
+  detail: string;
+  icon: typeof Bot;
+  tone: string;
+}) {
+  return (
+    <div className="metric-card">
+      <div className="metric-top">
+        <span>{label}</span>
+        <span className={`metric-icon ${tone}`}>
+          <Icon size={19} />
+        </span>
+      </div>
+      <div className="metric-value">{value}</div>
+      <div className="metric-detail">{detail}</div>
+    </div>
+  );
+}
+
+function AgentCard({ agent }: { agent: Agent }) {
+  const Icon = iconMap[agent.agent_id] || Bot;
+
+  return (
+    <article className="agent-card">
+      <div className="agent-heading">
+        <div className="agent-identity">
+          <span className="agent-icon">
+            <Icon size={21} />
+          </span>
+
+          <div>
+            <h3>{agent.display_name}</h3>
+            <span className="muted-text">{agent.role}</span>
+          </div>
+        </div>
+
+        <StatusBadge status={agent.status} />
+      </div>
+
+      <p className="agent-mission">{agent.mission}</p>
+
+      <div className="agent-stats">
+        <div>
+          <strong>{agent.total_tasks}</strong>
+          <span>Total tasks</span>
+        </div>
+
+        <div>
+          <strong>{agent.task_counts.running}</strong>
+          <span>Running</span>
+        </div>
+
+        <div>
+          <strong>{agent.task_counts.completed}</strong>
+          <span>Completed</span>
+        </div>
+
+        <div>
+          <strong>{agent.task_counts.failed}</strong>
+          <span>Failed</span>
+        </div>
+      </div>
+
+      <div className="agent-footer">
+        <span className="muted-text">
+          {agent.execution.execution_mode === "manual"
+            ? "Manual execution available"
+            : "Execution disabled"}
+        </span>
+
+        <span className="execution-indicator">
+          {agent.execution.automatic_dispatch_enabled
+            ? "Automatic"
+            : "Manual control"}
+        </span>
+      </div>
+    </article>
+  );
+}
+
+function TaskTable({ tasks }: { tasks: Task[] }) {
+  if (!tasks.length) {
+    return (
+      <div className="empty-state">
+        <ListTodo size={28} />
+        <h3>No tasks found</h3>
+        <p>Tasks created by JARVIS will appear here.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="table-scroll">
+      <table className="task-table">
+        <thead>
+          <tr>
+            <th>Task</th>
+            <th>Agent</th>
+            <th>Risk</th>
+            <th>Status</th>
+            <th>Attempts</th>
+          </tr>
+        </thead>
+
+        <tbody>
+          {tasks.map((task) => (
+            <tr key={task.task_id}>
+              <td>
+                <strong>{task.title}</strong>
+                <span className="table-subtitle">
+                  {task.task_id}
+                </span>
+              </td>
+
+              <td>
+                {task.assigned_agent_id.replaceAll("_", " ")}
+              </td>
+
+              <td>
+                <span className={`risk risk-${task.risk_level}`}>
+                  {task.risk_level}
+                </span>
+              </td>
+
+              <td>
+                <StatusBadge status={task.status} />
+              </td>
+
+              <td>
+                {task.attempt_count}/{task.max_attempts}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+
+function ActivityFeed({
+  events,
+  error,
+}: {
+  events: ActivityEvent[];
+  error: string;
+}) {
+  if (error) {
+    return (
+      <div className="activity-empty">
+        <AlertCircle size={20} />
+        <span>Activity feed unavailable: {error}</span>
+      </div>
+    );
+  }
+
+  if (!events.length) {
+    return (
+      <div className="activity-empty">
+        <Activity size={20} />
+        <span>No activity yet. JARVIS events will appear here.</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="activity-list">
+      {events.slice(0, 12).map((event) => {
+        const status = (event.to_status || event.event_type || "event")
+          .toLowerCase()
+          .replaceAll("_", "-");
+        const detailText = Object.entries(event.details || {})
+          .slice(0, 2)
+          .map(([key, value]) => {
+            const readableValue =
+              typeof value === "string" ? value : JSON.stringify(value);
+            return `${key.replaceAll("_", " ")}: ${readableValue}`;
+          })
+          .join(" · ");
+
+        return (
+          <article className="activity-item" key={event.event_id}>
+            <span className={`activity-marker ${status}`}>
+              <Activity size={15} />
+            </span>
+            <div className="activity-body">
+              <div className="activity-title-row">
+                <strong>
+                  {event.event_type.replaceAll("_", " ")}
+                </strong>
+                <time>
+                  {new Date(event.created_at).toLocaleTimeString()}
+                </time>
+              </div>
+              <div className="activity-description">
+                {event.from_status && event.to_status
+                  ? `${event.from_status.replaceAll("_", " ")} → ${event.to_status.replaceAll("_", " ")}`
+                  : event.to_status
+                    ? `Status: ${event.to_status.replaceAll("_", " ")}`
+                    : `Recorded by ${event.actor}`}
+                {event.task_id ? ` · Task ${event.task_id}` : ""}
+              </div>
+              {detailText && (
+                <div className="activity-details">{detailText}</div>
+              )}
+            </div>
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
+export default function App() {
+  const [page, setPage] = useState<Page>("overview");
+
+  const [monitor, setMonitor] =
+    useState<MonitorOverview | null>(null);
+
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [events, setEvents] = useState<ActivityEvent[]>([]);
+  const [activityError, setActivityError] = useState("");
+
+  const [apiOnline, setApiOnline] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
+  const [lastUpdated, setLastUpdated] = useState("");
+
+  const refresh = useCallback(async (manual = false) => {
+    if (manual) setRefreshing(true);
+
+    try {
+      const [health, dashboard, agentResponse, taskResponse] =
+        await Promise.all([
+          getHealth(),
+          getMonitor(),
+          getAgents(),
+          getTasks(),
+        ]);
+
+      setApiOnline(health.status === "healthy");
+      setMonitor(dashboard);
+      setAgents(agentResponse.items);
+      setTasks(taskResponse.items);
+      setError("");
+      setLastUpdated(
+        new Date().toLocaleTimeString()
+      );
+
+    } catch (err) {
+      setApiOnline(false);
+
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to connect to JARVIS."
+      );
+
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+
+    const timer = window.setInterval(() => {
+      void refresh();
+    }, 5000);
+
+    return () => window.clearInterval(timer);
+  }, [refresh]);
+
+  const refreshActivity = useCallback(async () => {
+    try {
+      const response = await getActivityEvents(50);
+      setEvents(response.items);
+      setActivityError("");
+    } catch (err) {
+      setActivityError(
+        err instanceof Error ? err.message : "Unable to load recent events."
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshActivity();
+
+    const activityTimer = window.setInterval(() => {
+      void refreshActivity();
+    }, 2000);
+
+    return () => window.clearInterval(activityTimer);
+  }, [refreshActivity]);
+
+  const completed = monitor?.task_counts.completed ?? 0;
+  const failed = monitor?.task_counts.failed ?? 0;
+  const queued = monitor?.task_counts.queued ?? 0;
+  const blocked = monitor?.task_counts.blocked ?? 0;
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="brand-logo">
+            <Command size={24} />
+          </div>
+
+          <div>
+            <div className="brand-name">JARVIS</div>
+            <div className="brand-caption">
+              Engineering Factory
+            </div>
+          </div>
+        </div>
+
+        <div className="sidebar-label">WORKSPACE</div>
+
+        <nav className="navigation">
+          <button
+            className={page === "overview" ? "nav-item active" : "nav-item"}
+            onClick={() => setPage("overview")}
+          >
+            <LayoutDashboard size={18} />
+            Overview
+          </button>
+
+          <button
+            className={page === "agents" ? "nav-item active" : "nav-item"}
+            onClick={() => setPage("agents")}
+          >
+            <Bot size={18} />
+            Agents
+            <span className="nav-count">6</span>
+          </button>
+
+          <button
+            className={page === "tasks" ? "nav-item active" : "nav-item"}
+            onClick={() => setPage("tasks")}
+          >
+            <ListTodo size={18} />
+            Tasks
+          </button>
+        </nav>
+
+        <div className="sidebar-bottom">
+          <div className="connection-card">
+            <div className="connection-heading">
+              <span className={apiOnline ? "connection-dot online" : "connection-dot"} />
+              JARVIS API
+            </div>
+
+            <div className="connection-caption">
+              {apiOnline ? "Local service connected" : "Service unavailable"}
+            </div>
+
+            <div className="connection-url">
+              127.0.0.1:8000
+            </div>
+          </div>
+
+          <div className="sidebar-version">
+            JARVIS Factory · Local Runtime
+          </div>
+        </div>
+      </aside>
+
+      <main className="main-area">
+        <header className="topbar">
+          <div>
+            <div className="breadcrumb">
+              COMMAND CENTER <ChevronRight size={13} /> {page.toUpperCase()}
+            </div>
+
+            <h1>
+              {page === "overview"
+                ? "Factory Overview"
+                : page === "agents"
+                  ? "Agent Monitor"
+                  : "Task Management"}
+            </h1>
+          </div>
+
+          <div className="topbar-actions">
+            <span className="live-label">
+              <span className="live-dot" />
+              Dashboard 5s · Activity 2s
+            </span>
+
+            <button
+              className="refresh-button"
+              onClick={() => {
+                void refresh(true);
+                void refreshActivity();
+              }}
+              disabled={refreshing}
+              title="Refresh data"
+            >
+              <RefreshCw
+                size={17}
+                className={refreshing ? "spinning" : ""}
+              />
+              Refresh
+            </button>
+          </div>
+        </header>
+
+        {error && (
+          <div className="error-banner">
+            <WifiOff size={18} />
+            <div>
+              <strong>Unable to reach JARVIS</strong>
+              <p>{error}</p>
+              <span>
+                Start the FastAPI service on port 8000.
+              </span>
+            </div>
+          </div>
+        )}
+
+        {!error && (
+          <div className="api-banner">
+            <Wifi size={16} />
+            Connected to your local JARVIS service
+            <span>
+              {lastUpdated ? `Updated ${lastUpdated}` : "Connecting..."}
+            </span>
+          </div>
+        )}
+
+        {loading ? (
+          <div className="loading-state">
+            <RefreshCw className="spinning" size={27} />
+            Loading JARVIS factory...
+          </div>
+        ) : (
+          <>
+            {page === "overview" && (
+              <>
+                <section className="metric-grid">
+                  <MetricCard
+                    label="Registered agents"
+                    value={monitor?.registered_agents ?? agents.length}
+                    detail="Engineering specialists"
+                    icon={Bot}
+                    tone="blue"
+                  />
+
+                  <MetricCard
+                    label="Active agents"
+                    value={monitor?.busy_agents ?? 0}
+                    detail="Currently executing"
+                    icon={Activity}
+                    tone="green"
+                  />
+
+                  <MetricCard
+                    label="Completed tasks"
+                    value={completed}
+                    detail="Successfully delivered"
+                    icon={CheckCircle2}
+                    tone="green"
+                  />
+
+                  <MetricCard
+                    label="Failed tasks"
+                    value={failed}
+                    detail="Require attention"
+                    icon={AlertCircle}
+                    tone="red"
+                  />
+                </section>
+
+                <section className="section-block">
+                  <div className="section-heading">
+                    <div>
+                      <h2>Engineering Agents</h2>
+                      <p>Live status of your six specialist agents.</p>
+                    </div>
+
+                    <button
+                      className="text-button"
+                      onClick={() => setPage("agents")}
+                    >
+                      View all <ChevronRight size={16} />
+                    </button>
+                  </div>
+
+                  <div className="agent-grid">
+                    {agents.map((agent) => (
+                      <AgentCard
+                        key={agent.agent_id}
+                        agent={agent}
+                      />
+                    ))}
+                  </div>
+                </section>
+
+                <section className="section-block">
+                  <div className="section-heading">
+                    <div>
+                      <h2>Recent Tasks</h2>
+                      <p>Latest activity in the software factory.</p>
+                    </div>
+
+                    <button
+                      className="text-button"
+                      onClick={() => setPage("tasks")}
+                    >
+                      All tasks <ChevronRight size={16} />
+                    </button>
+                  </div>
+
+                  <TaskTable tasks={tasks.slice(0, 6)} />
+                </section>
+
+                <section className="section-block">
+                  <div className="section-heading">
+                    <div>
+                      <h2>Live Agent Activity</h2>
+                      <p>Persistent events from the JARVIS task queue · updates every 2 seconds.</p>
+                    </div>
+                    <span className="count-label">
+                      {events.length} events
+                    </span>
+                  </div>
+                  <ActivityFeed events={events} error={activityError} />
+                </section>
+              </>
+            )}
+
+            {page === "agents" && (
+              <section className="section-block">
+                <div className="section-heading">
+                  <div>
+                    <h2>All registered agents</h2>
+                    <p>
+                      Execution permissions and task assignments.
+                    </p>
+                  </div>
+                  <span className="count-label">
+                    {agents.length} agents
+                  </span>
+                </div>
+
+                <div className="agent-grid">
+                  {agents.map((agent) => (
+                    <AgentCard
+                      key={agent.agent_id}
+                      agent={agent}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {page === "tasks" && (
+              <section className="section-block">
+                <div className="section-heading">
+                  <div>
+                    <h2>All tasks</h2>
+                    <p>
+                      Persistent task queue from SQLite.
+                    </p>
+                  </div>
+                  <span className="count-label">
+                    {tasks.length} tasks
+                  </span>
+                </div>
+
+                <div className="task-summary">
+                  <span>Queued: <strong>{queued}</strong></span>
+                  <span>Blocked: <strong>{blocked}</strong></span>
+                  <span>Completed: <strong>{completed}</strong></span>
+                  <span>Failed: <strong>{failed}</strong></span>
+                </div>
+
+                <TaskTable tasks={tasks} />
+              </section>
+            )}
+          </>
+        )}
+
+        <footer className="footer">
+          <span>JARVIS Agentic Software Factory</span>
+          <span>
+            <Clock3 size={13} />
+            Local development environment
+          </span>
+        </footer>
+      </main>
+    </div>
+  );
+}

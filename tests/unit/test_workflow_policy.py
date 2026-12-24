@@ -1,0 +1,78 @@
+import unittest
+
+from jarvis_factory.orchestration import workflow_policy as wf
+
+
+def task(agent, status="queued", task_id="t"):
+    return {"task_id": task_id, "assigned_agent_id": agent, "status": status, "plan_id": "p"}
+
+
+class WorkflowPolicyTests(unittest.TestCase):
+    gated = {"workflow_mode": "gated_auto", "requirements_status": None}
+
+    def test_parse_result_status(self):
+        self.assertEqual(wf.parse_result_status(None), (None, ""))
+        self.assertEqual(wf.parse_result_status("# done\nno marker"), (None, ""))
+        self.assertEqual(wf.parse_result_status("x\nJARVIS-STATUS: COMPLETE\n")[0], "COMPLETE")
+        self.assertEqual(
+            wf.parse_result_status("jarvis-status: blocked: needs DB access"),
+            ("BLOCKED", "needs DB access"),
+        )
+        # The last status line wins.
+        self.assertEqual(
+            wf.parse_result_status("JARVIS-STATUS: BLOCKED: x\n...\nJARVIS-STATUS: COMPLETE")[0],
+            "COMPLETE",
+        )
+        # A marker mentioned mid-sentence does not count.
+        self.assertIsNone(wf.parse_result_status("Write JARVIS-STATUS: COMPLETE at the end")[0])
+
+    def test_requirements_state(self):
+        self.assertEqual(wf.requirements_state({"workflow_mode": None}, {}), wf.REQ_NOT_APPLICABLE)
+        self.assertEqual(wf.requirements_state(self.gated, {}), wf.REQ_NOT_REQUIRED)
+        self.assertEqual(wf.requirements_state(self.gated, {"completed": 1, "running": 1}), wf.REQ_IN_PROGRESS)
+        self.assertEqual(wf.requirements_state(self.gated, {"completed": 2, "cancelled": 1}), wf.REQ_PENDING_REVIEW)
+        approved = {**self.gated, "requirements_status": "approved"}
+        self.assertEqual(wf.requirements_state(approved, {"completed": 1}), wf.REQ_APPROVED)
+
+    def test_gate_and_auto_agents(self):
+        arch = task("solution_architect")
+        pm = task("product_manager")
+        ops = task("devops_engineer")
+        self.assertIsNone(wf.gate_reason({"workflow_mode": None}, arch, wf.REQ_NOT_APPLICABLE))
+        self.assertIsNone(wf.gate_reason(self.gated, pm, wf.REQ_IN_PROGRESS))
+        self.assertIn("requirements approval", wf.gate_reason(self.gated, arch, wf.REQ_PENDING_REVIEW))
+        self.assertIsNotNone(wf.gate_reason(self.gated, ops, wf.REQ_IN_PROGRESS))
+        self.assertIsNone(wf.gate_reason(self.gated, arch, wf.REQ_APPROVED))
+
+        self.assertTrue(wf.is_auto_task(self.gated, arch))
+        self.assertTrue(wf.is_auto_task(self.gated, task("qa_engineer")))
+        self.assertFalse(wf.is_auto_task(self.gated, pm))
+        self.assertFalse(wf.is_auto_task(self.gated, ops))
+        self.assertFalse(wf.is_auto_task({"workflow_mode": None}, arch))
+
+    def test_chain_summary(self):
+        plan = {**self.gated, "requirements_status": "approved", "auto_paused_reason": None}
+        tasks = [
+            task("product_manager", "completed", "a"),
+            task("solution_architect", "completed", "b"),
+            task("developer", "queued", "c"),
+            task("devops_engineer", "blocked", "d"),
+        ]
+        summary = wf.chain_summary(plan, tasks, wf.REQ_APPROVED)
+        self.assertEqual(summary["chain_state"], "running")
+        self.assertEqual((summary["auto_completed"], summary["auto_total"]), (1, 2))
+
+        tasks[2]["status"] = "completed"
+        self.assertEqual(wf.chain_summary(plan, tasks, wf.REQ_APPROVED)["chain_state"], "manual_devops")
+
+        paused = {**plan, "auto_paused_reason": "stopped"}
+        tasks[2]["status"] = "queued"
+        self.assertEqual(wf.chain_summary(paused, tasks, wf.REQ_APPROVED)["chain_state"], "paused")
+        self.assertEqual(
+            wf.chain_summary(plan, tasks, wf.REQ_PENDING_REVIEW)["chain_state"],
+            "awaiting_requirements_approval",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
