@@ -1,6 +1,6 @@
 import unittest
 
-from jarvis_factory.orchestration import workflow_policy as wf
+from beta_leonis.orchestration import workflow_policy as wf
 
 
 def task(agent, status="queued", task_id="t"):
@@ -13,18 +13,20 @@ class WorkflowPolicyTests(unittest.TestCase):
     def test_parse_result_status(self):
         self.assertEqual(wf.parse_result_status(None), (None, ""))
         self.assertEqual(wf.parse_result_status("# done\nno marker"), (None, ""))
-        self.assertEqual(wf.parse_result_status("x\nJARVIS-STATUS: COMPLETE\n")[0], "COMPLETE")
+        self.assertEqual(wf.parse_result_status("x\nBETA-LEONIS-STATUS: COMPLETE\n")[0], "COMPLETE")
         self.assertEqual(
-            wf.parse_result_status("jarvis-status: blocked: needs DB access"),
+            wf.parse_result_status("beta-leonis-status: blocked: needs DB access"),
             ("BLOCKED", "needs DB access"),
         )
         # The last status line wins.
         self.assertEqual(
-            wf.parse_result_status("JARVIS-STATUS: BLOCKED: x\n...\nJARVIS-STATUS: COMPLETE")[0],
+            wf.parse_result_status("BETA-LEONIS-STATUS: BLOCKED: x\n...\nBETA-LEONIS-STATUS: COMPLETE")[0],
             "COMPLETE",
         )
+        # The marker used before the rename is still accepted.
+        self.assertEqual(wf.parse_result_status("done\nJARVIS-STATUS: COMPLETE\n")[0], "COMPLETE")
         # A marker mentioned mid-sentence does not count.
-        self.assertIsNone(wf.parse_result_status("Write JARVIS-STATUS: COMPLETE at the end")[0])
+        self.assertIsNone(wf.parse_result_status("Write BETA-LEONIS-STATUS: COMPLETE at the end")[0])
 
     def test_requirements_state(self):
         self.assertEqual(wf.requirements_state({"workflow_mode": None}, {}), wf.REQ_NOT_APPLICABLE)

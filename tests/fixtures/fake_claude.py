@@ -13,11 +13,11 @@ import sys
 
 
 def write_result(task_id, mode):
-    path = os.path.join(".jarvis", "tasks", task_id, "RESULT.md")
+    path = os.path.join(".beta-leonis", "tasks", task_id, "RESULT.md")
     status = (
-        "JARVIS-STATUS: COMPLETE"
+        "BETA-LEONIS-STATUS: COMPLETE"
         if mode == "complete"
-        else "JARVIS-STATUS: BLOCKED: missing database credentials"
+        else "BETA-LEONIS-STATUS: BLOCKED: missing database credentials"
     )
     with open(path, "w", encoding="utf-8") as handle:
         handle.write("# Result for %s\n\nDid the work.\n\n%s\n" % (task_id, status))
@@ -119,7 +119,7 @@ def headless(argv):
     if "ANTHROPIC_API_KEY" in os.environ:
         return _envelope("api key leaked into environment", is_error=True)
     prompt = sys.stdin.read()
-    kind = (re.search(r"JARVIS-JOB: (\w+)", prompt) or [None, ""])[1]
+    kind = (re.search(r"BETA-LEONIS-JOB: (\w+)", prompt) or [None, ""])[1]
     if "FAKE-SLOW" in prompt:
         import time
         time.sleep(1.5)
@@ -192,7 +192,7 @@ def main(argv):
     if os.path.exists(".fake-auto"):
         with open(".fake-auto", encoding="utf-8") as handle:
             mode = handle.read().strip().lower()
-        match = re.search(r"\.jarvis/tasks/([A-Za-z0-9_-]+)/", " ".join(argv))
+        match = re.search(r"\.beta-leonis/tasks/([A-Za-z0-9_-]+)/", " ".join(argv))
         if match and mode in {"complete", "blocked"}:
             write_result(match.group(1), mode)
             print("AUTO RESULT WRITTEN %s" % mode, flush=True)
@@ -219,14 +219,14 @@ def main(argv):
             print("PLAN WRITTEN", flush=True)
 
         elif line == "write-result":
-            for task_md in glob.glob(".jarvis/tasks/*/TASK.md"):
+            for task_md in glob.glob(".beta-leonis/tasks/*/TASK.md"):
                 result = os.path.join(os.path.dirname(task_md), "RESULT.md")
                 with open(result, "w", encoding="utf-8") as handle:
                     handle.write("# Result\n\nDid the work.\n")
             print("RESULT WRITTEN", flush=True)
 
         elif line == "write-result-complete":
-            for task_md in glob.glob(".jarvis/tasks/*/TASK.md"):
+            for task_md in glob.glob(".beta-leonis/tasks/*/TASK.md"):
                 write_result(os.path.basename(os.path.dirname(task_md)), "complete")
             print("RESULT WRITTEN", flush=True)
 

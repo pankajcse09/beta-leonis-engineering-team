@@ -82,7 +82,7 @@ const PAGES: Array<{ key: Page; label: string; title: string; icon: typeof Bot }
   { key: "activity", label: "Live Activity", title: "Live Agent Activity", icon: Activity },
 ];
 
-const PLANNING_KEY = "jarvis.activePlanningId";
+const PLANNING_KEY = "beta-leonis.activePlanningId";
 
 export default function App() {
   return (
@@ -116,7 +116,7 @@ function Dashboard() {
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
   const [approvalPlanId, setApprovalPlanId] = useState<string | null>(null);
   const [activePlanningId, setActivePlanningIdState] = useState<string | null>(
-    () => window.localStorage.getItem(PLANNING_KEY),
+    () => window.localStorage.getItem(PLANNING_KEY) ?? window.localStorage.getItem("jarvis.activePlanningId"),
   );
   const [activityFilter, setActivityFilter] = useState("all");
 

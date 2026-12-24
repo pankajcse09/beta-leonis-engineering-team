@@ -8,7 +8,7 @@ from tests import TEST_ROOT
 
 from fastapi.testclient import TestClient
 
-from jarvis_factory.api.main import app
+from beta_leonis.api.main import app
 
 
 ORIGIN = {"origin": "http://localhost:5173"}

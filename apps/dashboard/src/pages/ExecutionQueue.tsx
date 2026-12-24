@@ -381,7 +381,7 @@ function ExecutionPanel({
             <>
               <p className="panel-note">
                 Creates the plan workspace and writes agent-specific instructions to
-                <code> .jarvis/tasks/{task.task_id}/TASK.md</code>.
+                <code> .beta-leonis/tasks/{task.task_id}/TASK.md</code>.
               </p>
               <button
                 type="button"
@@ -423,7 +423,7 @@ function ExecutionPanel({
           <h3>{stage === "running" ? "Claude Code is working" : "3. Review the result"}</h3>
           <p className="panel-note">
             {stage === "running" && latest?.mode === "auto"
-              ? "Automatic task: answer any permission prompts in the terminal. Beta Leonis completes the task when RESULT.md ends with JARVIS-STATUS: COMPLETE and the session is idle; anything else pauses the chain for you."
+              ? "Automatic task: answer any permission prompts in the terminal. Beta Leonis completes the task when RESULT.md ends with BETA-LEONIS-STATUS: COMPLETE and the session is idle; anything else pauses the chain for you."
               : stage === "running"
                 ? "Monitor the terminal and answer permission prompts. Stop the session when Claude Code has finished."
                 : latest?.mode === "auto"

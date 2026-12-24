@@ -290,7 +290,7 @@ function RequirementsDetailView({
           <CheckCircle2 size={15} />
           <span>
             Requirements version {spec.approved_version} approved {formatDateTime(spec.approved_at)}. The approved package
-            is in <code>.jarvis/approved/</code>; the Solution Architect
+            is in <code>.beta-leonis/approved/</code>; the Solution Architect
             {detail.architect_task ? ` task is ${detail.architect_task.status}` : " receives it next"}, and the automatic
             chain continues in the Execution Queue.
           </span>

@@ -3,9 +3,9 @@ version diffs, Markdown artifacts, policy and headless output parsing."""
 
 import unittest
 
-from jarvis_factory.integrations.claude_headless import HeadlessError, extract_json_object
-from jarvis_factory.orchestration import business_models as bm
-from jarvis_factory.orchestration import workflow_policy as wf
+from beta_leonis.integrations.claude_headless import HeadlessError, extract_json_object
+from beta_leonis.orchestration import business_models as bm
+from beta_leonis.orchestration import workflow_policy as wf
 
 
 def document(**overrides):

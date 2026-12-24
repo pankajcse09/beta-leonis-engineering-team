@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 
 
-TEST_ROOT = Path(tempfile.mkdtemp(prefix="jarvis-tests-"))
+TEST_ROOT = Path(tempfile.mkdtemp(prefix="beta-leonis-tests-"))
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 FAKE_CLAUDE = TEST_ROOT / "bin" / "claude"
@@ -28,7 +28,7 @@ FAKE_CLAUDE.chmod(FAKE_CLAUDE.stat().st_mode | stat.S_IXUSR)
 
 os.environ.update(
     {
-        "DATABASE_PATH": str(TEST_ROOT / "data" / "jarvis.db"),
+        "DATABASE_PATH": str(TEST_ROOT / "data" / "beta-leonis.db"),
         "WORKFLOW_CHECKPOINT_PATH": str(TEST_ROOT / "data" / "workflows.db"),
         "TASK_QUEUE_DATABASE_PATH": str(TEST_ROOT / "data" / "tasks.db"),
         "WORKSPACE_ROOT": str(TEST_ROOT / "workspaces"),

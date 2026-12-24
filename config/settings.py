@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     )
 
     # Application
-    app_name: str = "JARVIS"
+    app_name: str = "Beta Leonis"
     app_env: str = "development"
     log_level: str = "INFO"
 
@@ -25,9 +25,9 @@ class Settings(BaseSettings):
     port: int = 8000
 
     # Persistent memory
-    database_path: str = "data/jarvis.db"
-    workflow_checkpoint_path: str = "data/jarvis-workflows.db"
-    task_queue_database_path: str = "data/jarvis-tasks.db"
+    database_path: str = "data/beta-leonis.db"
+    workflow_checkpoint_path: str = "data/beta-leonis-workflows.db"
+    task_queue_database_path: str = "data/beta-leonis-tasks.db"
 
     # AI provider: Claude only
     llm_provider: Literal["anthropic"] = "anthropic"
