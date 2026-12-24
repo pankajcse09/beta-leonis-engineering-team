@@ -3,13 +3,15 @@ import { useEffect, useSyncExternalStore } from "react";
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
 
-const STORAGE_KEY = "jarvis.theme";
-const CHANGE_EVENT = "jarvis-theme-change";
+const STORAGE_KEY = "beta-leonis.theme";
+// Key used before the rename; read once so the saved choice is kept.
+const LEGACY_STORAGE_KEY = "jarvis.theme";
+const CHANGE_EVENT = "beta-leonis-theme-change";
 const media = () => window.matchMedia("(prefers-color-scheme: light)");
 
 export function getPreference(): ThemePreference {
   try {
-    const value = localStorage.getItem(STORAGE_KEY);
+    const value = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
     if (value === "light" || value === "dark" || value === "system") return value;
   } catch {
     /* storage unavailable */

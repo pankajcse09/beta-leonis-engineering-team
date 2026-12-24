@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from tests import TEST_ROOT
 from tests.integration.test_api_workflow import ORIGIN, ApiHelpers, wait_for
 
-from jarvis_factory.api.main import app
+from beta_leonis.api.main import app
 
 
 API = "/api/v1/business"
@@ -206,7 +206,7 @@ class BusinessWorkflowTests(ApiHelpers, unittest.TestCase):
         requirements = self.wait_requirements(approved["requirements"]["requirements_id"])
         self.assertEqual(requirements["version"]["version"], 1)
         self.assertEqual(requirements["version"]["business_plan_version"], 1)
-        workspace = TEST_ROOT / "workspaces" / f"project-{plan_id}" / ".jarvis"
+        workspace = TEST_ROOT / "workspaces" / f"project-{plan_id}" / ".beta-leonis"
         self.assertTrue((workspace / "business-plan" / "v1" / "BUSINESS_PLAN.md").is_file())
         self.assertTrue((workspace / "requirements" / "v1" / "SRS.md").is_file())
 
@@ -227,7 +227,7 @@ class BusinessWorkflowTests(ApiHelpers, unittest.TestCase):
         self.assertEqual(trace["objectives_covered"], 1)
         self.assertEqual({row["requirement_id"] for row in trace["rows"]}, {"FR-001", "FR-002"})
         self.assertTrue(all(row["story_ids"] for row in trace["rows"]))
-        stored = (TEST_ROOT / "workspaces" / f"project-{plan_id}" / ".jarvis" / "requirements" / "v1" / "SRS.md").read_text()
+        stored = (TEST_ROOT / "workspaces" / f"project-{plan_id}" / ".beta-leonis" / "requirements" / "v1" / "SRS.md").read_text()
         self.assertIn("## 14. Traceability", stored)
 
     def test_requirements_revision_keeps_versions(self):
@@ -315,15 +315,15 @@ class BusinessWorkflowTests(ApiHelpers, unittest.TestCase):
 
         tasks = self.tasks(plan_id)
         self.assertEqual(tasks["product_manager"]["status"], "completed")
-        approved_dir = TEST_ROOT / "workspaces" / f"project-{plan_id}" / ".jarvis" / "approved"
+        approved_dir = TEST_ROOT / "workspaces" / f"project-{plan_id}" / ".beta-leonis" / "approved"
         for name in ("BUSINESS_PLAN.md", "SRS.md", "requirements.json", "business_plan.json"):
             self.assertTrue((approved_dir / name).is_file(), name)
 
         # The automatic chain dispatches the Solution Architect with the approved inputs.
         wait_for(lambda: self.tasks(plan_id)["solution_architect"]["status"] in {"running", "completed"}, timeout=15)
-        task_md = (TEST_ROOT / "workspaces" / f"project-{plan_id}" / ".jarvis" / "tasks" / arch_id / "TASK.md").read_text()
+        task_md = (TEST_ROOT / "workspaces" / f"project-{plan_id}" / ".beta-leonis" / "tasks" / arch_id / "TASK.md").read_text()
         self.assertIn("Approved inputs (authoritative)", task_md)
-        self.assertIn(".jarvis/approved/SRS.md", task_md)
+        self.assertIn(".beta-leonis/approved/SRS.md", task_md)
         executions = self.client.get(f"/api/v1/tasks/{arch_id}/executions").json()["executions"]
         self.assertEqual(executions[0]["mode"], "auto")
         wait_for(lambda: self.tasks(plan_id)["solution_architect"]["status"] == "completed", timeout=20)

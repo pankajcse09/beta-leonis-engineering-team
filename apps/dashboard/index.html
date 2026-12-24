@@ -9,7 +9,7 @@
     <script>
       (function () {
         var pref = "system";
-        try { pref = localStorage.getItem("jarvis.theme") || "system"; } catch (e) {}
+        try { pref = localStorage.getItem("beta-leonis.theme") || localStorage.getItem("jarvis.theme") || "system"; } catch (e) {}
         var light = pref === "light" ||
           (pref === "system" && window.matchMedia("(prefers-color-scheme: light)").matches);
         document.documentElement.dataset.theme = light ? "light" : "dark";

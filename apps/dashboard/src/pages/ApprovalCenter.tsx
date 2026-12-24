@@ -522,7 +522,7 @@ function RequirementsDetail({
             {review.held_tasks} task{review.held_tasks === 1 ? " is" : "s are"} held until you decide. If you
             approve, Beta Leonis runs the{" "}
             {review.automatic_agents.map(agentName).join(", ")} tasks automatically, one at a time, and completes
-            each one when Claude Code reports <code>JARVIS-STATUS: COMPLETE</code>. You still answer Claude Code&apos;s
+            each one when Claude Code reports <code>BETA-LEONIS-STATUS: COMPLETE</code>. You still answer Claude Code&apos;s
             permission prompts in the terminal. DevOps tasks stay manual. If you request changes, the Product
             Manager tasks are reopened with your feedback.
           </p>
@@ -632,7 +632,7 @@ function RequirementsDetail({
           {dialog === "approve" ? (
             <p className="muted-text">
               The {review.automatic_agents.map(agentName).join(" → ")} tasks will start automatically, one at a
-              time, and be completed when Claude Code reports <code>JARVIS-STATUS: COMPLETE</code>. High-risk tasks in
+              time, and be completed when Claude Code reports <code>BETA-LEONIS-STATUS: COMPLETE</code>. High-risk tasks in
               this chain are acknowledged by this approval. Anything else pauses the chain for you. DevOps stays
               manual.
             </p>

@@ -9,7 +9,7 @@ from pathlib import Path
 from tests import TEST_ROOT
 from tests.integration.test_api_workflow import ORIGIN, ApiHelpers, wait_for
 
-from jarvis_factory.api.main import app
+from beta_leonis.api.main import app
 
 
 class GatedWorkflowTests(ApiHelpers, unittest.TestCase):
@@ -110,7 +110,7 @@ class GatedWorkflowTests(ApiHelpers, unittest.TestCase):
 
         review_data = self.client.get(f"/api/v1/orchestration/plans/{plan_id}/requirements").json()
         self.assertEqual(review_data["requirements_state"], "pending_review")
-        self.assertIn("JARVIS-STATUS: COMPLETE", review_data["requirements_tasks"][0]["result_preview"]["content"])
+        self.assertIn("BETA-LEONIS-STATUS: COMPLETE", review_data["requirements_tasks"][0]["result_preview"]["content"])
 
         # Request changes: the PM task is re-opened with the feedback.
         short = self.client.post(
@@ -181,7 +181,7 @@ class GatedWorkflowTests(ApiHelpers, unittest.TestCase):
         for expected in ("requirements_changes_requested", "requirements_approved", "auto_task_dispatched"):
             self.assertIn(expected, types)
         submitted = [e for e in events if e["event_type"] == "task_result_submitted" and e["task_id"] == impl]
-        self.assertEqual(submitted[0]["actor"], "jarvis-auto")
+        self.assertEqual(submitted[0]["actor"], "beta-leonis-auto")
         dispatched = [e for e in events if e["event_type"] == "auto_task_dispatched" and e["task_id"] == impl]
         self.assertEqual(dispatched[0]["details"]["acknowledged_by"], "requirements approval")
 

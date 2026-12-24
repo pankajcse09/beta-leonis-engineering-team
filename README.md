@@ -73,7 +73,7 @@ completed by hand.
  Browser (React + Vite, apps/dashboard)
    │  REST (fetch)                 │  WebSocket (terminal bytes)
    ▼                               ▼
- FastAPI (127.0.0.1:8000, src/jarvis_factory/api)
+ FastAPI (127.0.0.1:8000, src/beta_leonis/api)
    ├─ PlanningService ──────┐
    ├─ InteractiveExecution ─┼─► TerminalSessionManager ─► PTY ─► claude (CLI)
    ├─ LangGraph approval gate (SQLite checkpoint)
@@ -83,7 +83,7 @@ completed by hand.
  workspaces/
    planning-<planning_id>/   CLAUDE_TASK.md, plan.json
    project-<plan_id>/        project code (own local git repo)
-     .jarvis/tasks/<task_id>/TASK.md, RESULT.md
+     .beta-leonis/tasks/<task_id>/TASK.md, RESULT.md
 ```
 
 **Lifecycle**
@@ -129,8 +129,8 @@ flow:
   their `TASK.md` and holds the dependent tasks again.
 - **Automatic chain.** Beta Leonis starts the next ready chain task whenever no
   Claude Code task session is running. Each agent finishes by writing
-  `RESULT.md` with a final line `JARVIS-STATUS: COMPLETE` (or
-  `JARVIS-STATUS: BLOCKED: <reason>`). When that line is present and the
+  `RESULT.md` with a final line `BETA-LEONIS-STATUS: COMPLETE` (or
+  `BETA-LEONIS-STATUS: BLOCKED: <reason>`). When that line is present and the
   terminal has been quiet for `AUTO_COMPLETE_IDLE_SECONDS`, Beta Leonis ends the
   session, submits `RESULT.md` as the result summary, and unlocks the next
   tasks. If several tasks are ready, they run in agent order.
@@ -189,9 +189,9 @@ Settings are read from environment variables or `.env` (case-insensitive).
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `HOST` / `PORT` | `127.0.0.1` / `8000` | API bind address. Keep it on loopback. |
-| `DATABASE_PATH` | `data/jarvis.db` | Chat and session memory |
-| `WORKFLOW_CHECKPOINT_PATH` | `data/jarvis-workflows.db` | LangGraph checkpoints |
-| `TASK_QUEUE_DATABASE_PATH` | `data/jarvis-tasks.db` | Plans, tasks, events, executions |
+| `DATABASE_PATH` | `data/beta-leonis.db` | Chat and session memory |
+| `WORKFLOW_CHECKPOINT_PATH` | `data/beta-leonis-workflows.db` | LangGraph checkpoints |
+| `TASK_QUEUE_DATABASE_PATH` | `data/beta-leonis-tasks.db` | Plans, tasks, events, executions |
 | `WORKSPACE_ROOT` | `<project>/workspaces` | Planning and project workspaces |
 | `CLAUDE_EXECUTABLE` | `claude` resolved from `PATH` | Absolute path to the Claude Code CLI |
 | `MAX_PLANNING_SESSIONS` | `1` | Concurrent planning sessions |
@@ -199,7 +199,7 @@ Settings are read from environment variables or `.env` (case-insensitive).
 | `DASHBOARD_ORIGINS` | `["http://localhost:5173","http://127.0.0.1:5173"]` | Browser origins allowed to change state and open terminals (JSON list) |
 | `LEGACY_SDK_EXECUTION_ENABLED` | `false` | Re-enables the old non-interactive SDK execution endpoint. Leave it off. |
 | `DEFAULT_WORKFLOW_MODE` | `gated_auto` | Workflow for newly imported plans: `gated_auto` or `manual` |
-| `AUTO_COMPLETE_IDLE_SECONDS` | `20` | Quiet time after `JARVIS-STATUS: COMPLETE` before Beta Leonis ends an automatic session |
+| `AUTO_COMPLETE_IDLE_SECONDS` | `20` | Quiet time after `BETA-LEONIS-STATUS: COMPLETE` before Beta Leonis ends an automatic session |
 | `AUTO_CHAIN_POLL_SECONDS` | `3` | How often the automatic chain checks for work |
 | `HEADLESS_MAX_CONCURRENCY` | `2` | Concurrent business planning / requirements calls to Claude Code |
 | `BUSINESS_TURN_TIMEOUT_SECONDS` | `300` | Time limit for one business planning reply |
@@ -219,7 +219,7 @@ Run the backend and the dashboard in separate terminals:
 ```bash
 # Terminal 1: API
 cd ~/Developer/jarvis-factory
-uv run uvicorn jarvis_factory.api.main:app --app-dir src --host 127.0.0.1 --port 8000
+uv run uvicorn beta_leonis.api.main:app --app-dir src --host 127.0.0.1 --port 8000
 
 # Terminal 2: dashboard
 cd ~/Developer/jarvis-factory/apps/dashboard
@@ -286,7 +286,7 @@ For manual plans:
    - **Prepare Execution.** For high-risk, critical or DevOps tasks you must
      tick the acknowledgement first.
    - **Start Claude Code.** Answer permission prompts in the terminal. Claude
-     writes `.jarvis/tasks/<task_id>/RESULT.md` in the project workspace.
+     writes `.beta-leonis/tasks/<task_id>/RESULT.md` in the project workspace.
    - When the session ends, review `RESULT.md` and the changed files, then
      choose **Submit completion** (summary required), **Mark failed**,
      **Cancel** or **Resume Claude Code**.
@@ -352,12 +352,12 @@ work in):
 
 | Path | Contents |
 | --- | --- |
-| `.jarvis/business-plan/vN/` | Each approved business plan version (`business_plan.json`, `BUSINESS_PLAN.md`) |
-| `.jarvis/requirements/vN/` | Each requirements version (`requirements.json`, `SRS.md`) |
-| `.jarvis/approved/` | The approved package: `BUSINESS_PLAN.md`, `business_plan.json`, `SRS.md`, `requirements.json` |
+| `.beta-leonis/business-plan/vN/` | Each approved business plan version (`business_plan.json`, `BUSINESS_PLAN.md`) |
+| `.beta-leonis/requirements/vN/` | Each requirements version (`requirements.json`, `SRS.md`) |
+| `.beta-leonis/approved/` | The approved package: `BUSINESS_PLAN.md`, `business_plan.json`, `SRS.md`, `requirements.json` |
 
 Every later agent's `TASK.md` has an *Approved inputs (authoritative)* section
-that points to `.jarvis/approved/` and says that assumptions and open
+that points to `.beta-leonis/approved/` and says that assumptions and open
 questions are not confirmed.
 
 **How Beta Leonis calls Claude Code here.** Business planning and requirements
@@ -390,7 +390,7 @@ Engineer tasks are always run by you. The Code Reviewer runs in plan
 
 Each agent receives its own responsibilities, deliverables and restrictions in
 `TASK.md` and through `--append-system-prompt`. Policies live in
-`src/jarvis_factory/agents/cli_policies.py`.
+`src/beta_leonis/agents/cli_policies.py`.
 
 ## Security model
 
@@ -538,12 +538,19 @@ endpoint.
   therefore stay manual. Version 3 adds the business workflow tables:
   `business_plans`, `business_plan_messages`, `business_plan_versions`,
   `business_plan_approvals`, `requirements_specs`, `requirements_versions` and
-  `requirements_approvals`. Existing plans are not changed.
+  `requirements_approvals`. Existing plans are not changed. Version 4
+  rewrites the stored task file paths from `.jarvis/` to `.beta-leonis/`
+  (audit records keep their original text).
+- **Upgrading from the JARVIS name.** On startup Beta Leonis renames
+  `data/jarvis*.db` to `data/beta-leonis*.db` (only when the default paths are
+  in use and no new file exists) and each workspace's `.jarvis/` folder to
+  `.beta-leonis/`. Nothing is deleted or overwritten. Result files that still
+  end with `JARVIS-STATUS:` are accepted.
 - Back up before upgrading:
 
   ```bash
   mkdir -p backups/$(date +%F)
-  for db in jarvis jarvis-workflows jarvis-tasks; do
+  for db in beta-leonis beta-leonis-workflows beta-leonis-tasks; do
     sqlite3 data/$db.db ".backup backups/$(date +%F)/$db.db"
   done
   ```
@@ -580,7 +587,7 @@ and check that the planted API key never reaches the child process.
 ## Project layout
 
 ```
-src/jarvis_factory/
+src/beta_leonis/
   api/            FastAPI app, routes and schemas
   agents/         registry, workspace manager, CLI policies, interactive execution
   integrations/   Claude Code CLI wrapper and PTY terminal sessions
@@ -607,7 +614,7 @@ workspaces/       planning and project workspaces (git-ignored)
 | Prepare returns 428 | Tick the acknowledgement for high-risk, critical or DevOps tasks. |
 | Task says "Waiting for requirements approval" | Gated plan: approve the requirements in the Approval Center first. |
 | Chain banner shows **Paused** | Read the reason, resolve the task in the Execution Queue (submit, fail and retry, or cancel), then click **Resume**. |
-| Automatic task keeps running after Claude finished | Claude did not end `RESULT.md` with `JARVIS-STATUS: COMPLETE`, or is waiting on a prompt. Answer it, or stop the session and review the task. |
+| Automatic task keeps running after Claude finished | Claude did not end `RESULT.md` with `BETA-LEONIS-STATUS: COMPLETE`, or is waiting on a prompt. Answer it, or stop the session and review the task. |
 | Vite refuses to start a second dev server | Stop the existing one, or pass `--bypass-lock` with a different `--port`. |
 
 ## Known limitations
@@ -619,7 +626,7 @@ workspaces/       planning and project workspaces (git-ignored)
 - One planning session and one execution session run at a time, including
   automatic chain tasks.
 - Automatic completion relies on the agent writing the
-  `JARVIS-STATUS: COMPLETE` line honestly. Review the results of the
+  `BETA-LEONIS-STATUS: COMPLETE` line honestly. Review the results of the
   automatic chain, at the latest before running the DevOps tasks.
 - In development, React StrictMode can log a harmless "WebSocket closed before
   the connection is established" warning.

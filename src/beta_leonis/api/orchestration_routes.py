@@ -1,0 +1,620 @@
+
+import asyncio
+import logging
+import re
+
+from fastapi import APIRouter, HTTPException, Query, Request, status
+
+from langgraph.types import Command
+
+from beta_leonis.agents.workspace_manager import WorkspaceManager
+
+from beta_leonis.api.orchestration_schemas import (
+    ApprovalRequest,
+    AutoChainPauseRequest,
+    RequirementsApprovalRequest,
+    RequirementsChangesRequest,
+    CreatePlanRequest,
+    ImportPlanRequest,
+    OrchestrationResponse,
+)
+from beta_leonis.orchestration import workflow_policy as wf
+from beta_leonis.orchestration.models import TaskStatus
+from beta_leonis.orchestration.planning_service import (
+    PlanningError,
+    PlanningService,
+    normalize_planning_id,
+)
+
+
+logger = logging.getLogger("beta_leonis.orchestration")
+
+router = APIRouter(
+    prefix="/api/v1/orchestration",
+    tags=["Beta Leonis Orchestration"],
+)
+
+RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def get_config(run_id: str) -> dict:
+    return {
+        "configurable": {
+            "thread_id": run_id,
+        }
+    }
+
+
+def validate_run_id(run_id: str) -> str:
+    if not RUN_ID_PATTERN.fullmatch(run_id or ""):
+        raise HTTPException(status_code=422, detail="Invalid run ID.")
+    return run_id
+
+
+def planning_service(request: Request) -> PlanningService:
+    return request.app.state.planning_service
+
+
+def raise_http(exc: PlanningError):
+    raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+
+async def get_run_snapshot(graph, run_id: str):
+    config = get_config(run_id)
+
+    snapshot = await graph.aget_state(config)
+
+    if (
+        not snapshot.values
+        or snapshot.values.get("run_id") != run_id
+    ):
+        raise HTTPException(
+            status_code=404,
+            detail="Orchestration run not found",
+        )
+
+    return snapshot
+
+
+def build_response(run_id: str, snapshot) -> dict:
+    values = snapshot.values
+
+    return {
+        "run_id": run_id,
+        "objective": values.get("objective", ""),
+        "status": values.get("status", "unknown"),
+        "pending_approval": (
+            "approval_gate" in snapshot.next
+        ),
+        "execution_status": values.get(
+            "execution_status",
+            "not_started",
+        ),
+        "plan": values.get("plan"),
+    }
+
+
+# ============================================================
+# CLAUDE CODE PLANNING HANDOFF
+# ============================================================
+
+@router.post(
+    "/plans",
+    status_code=status.HTTP_201_CREATED,
+)
+@router.post(
+    "/plans/prepare",
+    status_code=status.HTTP_201_CREATED,
+)
+async def prepare_plan_handoff(
+    request: Request,
+    payload: CreatePlanRequest,
+):
+    """
+    Prepare a planning workspace for interactive Claude Code.
+
+    Beta Leonis does not call the Anthropic API. Claude Code is launched
+    interactively (embedded terminal or manual handoff).
+    """
+
+    try:
+        return await planning_service(request).prepare(
+            payload.objective,
+            payload.project_details(),
+        )
+
+    except PlanningError as exc:
+        raise_http(exc)
+
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    except Exception as exc:
+        logger.exception("Unable to prepare Claude planning handoff")
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to prepare planning workspace.",
+        ) from exc
+
+
+@router.get("/planning/{planning_id}")
+async def get_planning_session(request: Request, planning_id: str):
+    """Live planning status derived from persisted state and processes."""
+
+    try:
+        return await planning_service(request).status(planning_id)
+    except PlanningError as exc:
+        raise_http(exc)
+
+
+@router.get("/planning/{planning_id}/preview")
+async def preview_generated_plan(request: Request, planning_id: str):
+    """Validate the generated plan.json without importing it."""
+
+    try:
+        return await planning_service(request).preview(planning_id)
+    except PlanningError as exc:
+        raise_http(exc)
+
+
+@router.post(
+    "/planning/{planning_id}/session",
+    status_code=status.HTTP_201_CREATED,
+)
+async def start_planning_session(request: Request, planning_id: str):
+    """Launch an interactive Claude Code planning session."""
+
+    try:
+        return await planning_service(request).start_session(planning_id)
+    except PlanningError as exc:
+        raise_http(exc)
+
+
+# ============================================================
+# IMPORT CLAUDE GENERATED PLAN
+# ============================================================
+
+@router.post(
+    "/plans/import",
+    response_model=OrchestrationResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def import_claude_plan(
+    request: Request,
+    payload: ImportPlanRequest,
+):
+    """
+    Import plan.json generated by interactive Claude Code.
+
+    Beta Leonis validates the plan before persistence and approval.
+    """
+
+    try:
+        planning_id = normalize_planning_id(payload.planning_id)
+
+        snapshot = await planning_service(request).import_plan(
+            request.app.state.orchestrator,
+            planning_id,
+            payload.objective,
+            payload.plan_json,
+        )
+
+        return build_response(planning_id, snapshot)
+
+    except PlanningError as exc:
+        raise_http(exc)
+
+    except Exception as exc:
+        logger.exception("Claude plan import failed")
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to import and validate Claude's plan.",
+        ) from exc
+
+
+# ============================================================
+# PLAN HISTORY (READ-ONLY, FROM THE SQLITE TASK QUEUE)
+# ============================================================
+
+@router.get("/plans")
+async def list_plans(
+    request: Request,
+    limit: int = Query(default=200, ge=1, le=500),
+):
+    plans = await request.app.state.task_queue.list_plans(limit=limit)
+
+    return {"count": len(plans), "items": plans}
+
+
+@router.get("/plans/{plan_id}")
+async def get_plan_details(request: Request, plan_id: str):
+    validate_run_id(plan_id)
+
+    store = request.app.state.task_queue
+    plan = await store.get_plan(plan_id)
+
+    if plan is None:
+        raise HTTPException(status_code=404, detail="Plan not found")
+
+    tasks = await store.get_tasks(plan_id=plan_id, limit=500)
+    planning = await store.get_planning_session(plan_id)
+    executions = await store.get_executions(plan_id=plan_id, limit=200)
+
+    workflow = None
+    try:
+        snapshot = await request.app.state.orchestrator.aget_state(get_config(plan_id))
+        if snapshot.values and snapshot.values.get("run_id") == plan_id:
+            workflow = {
+                "status": snapshot.values.get("status"),
+                "pending_approval": "approval_gate" in snapshot.next,
+                "execution_status": snapshot.values.get("execution_status"),
+                "approval": snapshot.values.get("approval"),
+            }
+    except Exception:
+        logger.exception("Unable to read workflow state for %s", plan_id)
+
+    workspace = None
+    try:
+        workspace = str(WorkspaceManager().resolve_existing(f"planning-{plan_id}"))
+    except (LookupError, ValueError, PermissionError):
+        pass
+
+    summary = {
+        "total": len(tasks),
+        "risk_counts": {level: 0 for level in ("low", "medium", "high", "critical")},
+        "status_counts": {},
+        "agent_counts": {},
+        "pending_approval": sum(
+            1 for task in tasks if task["status"] == TaskStatus.AWAITING_APPROVAL.value
+        ),
+    }
+
+    for task in tasks:
+        summary["risk_counts"][task["risk_level"]] = summary["risk_counts"].get(task["risk_level"], 0) + 1
+        summary["status_counts"][task["status"]] = summary["status_counts"].get(task["status"], 0) + 1
+        summary["agent_counts"][task["assigned_agent_id"]] = summary["agent_counts"].get(task["assigned_agent_id"], 0) + 1
+
+    plan = dict(plan)
+    plan["workflow_mode"] = plan.get("workflow_mode") or wf.WORKFLOW_MANUAL
+    plan["requirements_state"] = wf.requirements_state(plan, wf.pm_counts_from_tasks(tasks))
+    plan["chain"] = (
+        wf.chain_summary(plan, tasks, plan["requirements_state"]) if wf.is_gated(plan) else None
+    )
+
+    return {
+        "plan": plan,
+        "planning_session": planning,
+        "planning_workspace": workspace,
+        "workflow": workflow,
+        "summary": summary,
+        "tasks": tasks,
+        "executions": executions,
+    }
+
+
+# ============================================================
+# REQUIREMENTS APPROVAL (gated automatic workflow)
+# ============================================================
+
+async def _gated_plan(request: Request, plan_id: str) -> tuple[dict, list[dict]]:
+    validate_run_id(plan_id)
+    store = request.app.state.task_queue
+    plan = await store.get_plan(plan_id)
+
+    if plan is None:
+        raise HTTPException(status_code=404, detail="Plan not found")
+
+    if not wf.is_gated(plan):
+        raise HTTPException(
+            status_code=409,
+            detail="This plan uses the manual workflow (no requirements approval or automatic chain).",
+        )
+
+    tasks = await store.get_tasks(plan_id=plan_id, limit=500)
+    return plan, tasks
+
+
+@router.get("/plans/{plan_id}/requirements")
+async def get_requirements_review(request: Request, plan_id: str):
+    plan, tasks = await _gated_plan(request, plan_id)
+    store = request.app.state.task_queue
+    service = request.app.state.interactive_execution
+
+    pm_tasks = []
+    for task in tasks:
+        if task["assigned_agent_id"] != wf.REQUIREMENTS_AGENT:
+            continue
+        executions = await store.get_executions(task_id=task["task_id"], limit=1)
+        latest = executions[0] if executions else None
+        pm_tasks.append(
+            {
+                "task": task,
+                "latest_execution": latest,
+                "result_preview": service._result_preview(latest) if latest else None,
+            }
+        )
+
+    state = wf.requirements_state(plan, wf.pm_counts_from_tasks(tasks))
+
+    return {
+        "plan": {**plan, "requirements_state": state},
+        "requirements_state": state,
+        "requirements_tasks": pm_tasks,
+        "held_tasks": sum(
+            1 for task in tasks
+            if task["assigned_agent_id"] != wf.REQUIREMENTS_AGENT
+            and task["status"] not in {"completed", "cancelled"}
+        ),
+        "automatic_agents": list(wf.AUTO_AGENTS),
+        "manual_agents": list(wf.MANUAL_AGENTS),
+    }
+
+
+async def _decide_requirements(request: Request, plan_id: str, approve: bool, comment: str | None):
+    await _gated_plan(request, plan_id)
+
+    async with _decision_lock(request):
+        try:
+            plan = await request.app.state.task_queue.decide_requirements(
+                plan_id, approve=approve, comment=comment
+            )
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (PermissionError, ValueError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    auto_chain = getattr(request.app.state, "auto_chain", None)
+    if approve and auto_chain is not None:
+        # Dispatch promptly instead of waiting for the next poll.
+        asyncio.create_task(auto_chain.tick())
+
+    return {"plan": plan}
+
+
+@router.post("/plans/{plan_id}/requirements/approve")
+async def approve_requirements(request: Request, plan_id: str, payload: RequirementsApprovalRequest):
+    comment = (payload.comment or "").strip() or None
+    return await _decide_requirements(request, plan_id, True, comment)
+
+
+@router.post("/plans/{plan_id}/requirements/request-changes")
+async def request_requirement_changes(request: Request, plan_id: str, payload: RequirementsChangesRequest):
+    return await _decide_requirements(request, plan_id, False, payload.reason.strip())
+
+
+@router.post("/plans/{plan_id}/auto-chain/pause")
+async def pause_auto_chain(request: Request, plan_id: str, payload: AutoChainPauseRequest):
+    await _gated_plan(request, plan_id)
+    reason = (payload.reason or "").strip() or "Paused by you."
+    plan = await request.app.state.task_queue.set_auto_pause(plan_id, reason, actor="owner")
+    return {"plan": plan}
+
+
+@router.post("/plans/{plan_id}/auto-chain/resume")
+async def resume_auto_chain(request: Request, plan_id: str):
+    _plan, tasks = await _gated_plan(request, plan_id)
+
+    running = [task["task_id"] for task in tasks if task["status"] == TaskStatus.RUNNING.value]
+    if running:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Task {running[0]} is still running. Submit, fail or cancel it in the "
+                "Execution Queue before resuming the automatic chain."
+            ),
+        )
+
+    plan = await request.app.state.task_queue.set_auto_pause(plan_id, None, actor="owner")
+
+    auto_chain = getattr(request.app.state, "auto_chain", None)
+    if auto_chain is not None:
+        asyncio.create_task(auto_chain.tick())
+
+    return {"plan": plan}
+
+
+@router.delete("/plans/{plan_id}")
+async def delete_plan(request: Request, plan_id: str):
+    """Permanently delete a plan from Beta Leonis. Workspace files are kept."""
+    plan_id = validate_run_id(plan_id)
+    state = request.app.state
+    task_queue = state.task_queue
+
+    async with state.decision_lock:
+        plan = await task_queue.get_plan(plan_id)
+        if plan is None:
+            raise HTTPException(status_code=404, detail="Plan not found.")
+
+        terminals = state.terminal_manager
+        if terminals.active_for("planning", plan_id):
+            raise HTTPException(
+                status_code=409,
+                detail="A Claude Code planning session is running for this plan. Stop it first.",
+            )
+        tasks = await task_queue.get_tasks(plan_id=plan_id, limit=500)
+        for task in tasks:
+            if terminals.active_for("execution", task["task_id"]):
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"A Claude Code session is running for task {task['task_id']}. Stop it first.",
+                )
+
+        try:
+            result = await task_queue.delete_plan(plan_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Plan not found.")
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+        orchestrator = getattr(state, "orchestrator", None)
+        checkpointer = getattr(orchestrator, "checkpointer", None)
+        if checkpointer is not None:
+            try:
+                await checkpointer.adelete_thread(plan_id)
+            except Exception:  # the plan itself is already gone; a stale checkpoint is harmless
+                logger.warning("Could not delete workflow checkpoint for plan %s", plan_id, exc_info=True)
+
+    logger.info(
+        "Plan %s deleted by owner (%s tasks, %s executions, %s events removed)",
+        plan_id,
+        result["deleted"]["tasks"],
+        result["deleted"]["task_executions"],
+        result["deleted"]["task_events"],
+    )
+    return {"plan_id": plan_id, "deleted": result["deleted"]}
+
+
+# ============================================================
+# GET ORCHESTRATION RUN
+# ============================================================
+
+@router.get(
+    "/runs/{run_id}",
+    response_model=OrchestrationResponse,
+)
+async def get_run(
+    request: Request,
+    run_id: str,
+):
+    snapshot = await get_run_snapshot(
+        request.app.state.orchestrator,
+        run_id,
+    )
+
+    return build_response(
+        run_id,
+        snapshot,
+    )
+
+
+# ============================================================
+# APPROVAL / REJECTION
+# ============================================================
+
+def _decision_lock(request: Request) -> asyncio.Lock:
+    lock = getattr(request.app.state, "decision_lock", None)
+
+    if lock is None:
+        lock = asyncio.Lock()
+        request.app.state.decision_lock = lock
+
+    return lock
+
+
+async def resolve_approval(
+    request: Request,
+    run_id: str,
+    approved: bool,
+    payload: ApprovalRequest,
+):
+    validate_run_id(run_id)
+
+    graph = request.app.state.orchestrator
+    store = request.app.state.task_queue
+
+    config = get_config(run_id)
+
+    # Serialize decisions so duplicate clicks cannot double-resolve.
+    async with _decision_lock(request):
+
+        snapshot = await get_run_snapshot(
+            graph,
+            run_id,
+        )
+
+        if "approval_gate" not in snapshot.next:
+            raise HTTPException(
+                status_code=409,
+                detail="Workflow is not waiting for approval.",
+            )
+
+        plan = await store.get_plan(run_id)
+
+        if plan is None or plan["status"] != TaskStatus.AWAITING_APPROVAL.value:
+            raise HTTPException(
+                status_code=409,
+                detail="Plan has already received a decision.",
+            )
+
+        decision = {
+            "approved": approved,
+            "comment": payload.comment or "",
+        }
+
+        try:
+            await graph.ainvoke(
+                Command(resume=decision),
+                config,
+            )
+
+            # Update persistent task records after workflow decision.
+            await store.apply_decision(
+                plan_id=run_id,
+                approved=approved,
+                comment=payload.comment or "",
+                actor="owner",
+            )
+
+            updated_snapshot = await graph.aget_state(
+                config
+            )
+
+            logger.info(
+                "Workflow %s: %s",
+                run_id,
+                "approved" if approved else "rejected",
+            )
+
+            return build_response(
+                run_id,
+                updated_snapshot,
+            )
+
+        except HTTPException:
+            raise
+
+        except Exception as exc:
+            logger.exception(
+                "Unable to resolve workflow approval"
+            )
+
+            raise HTTPException(
+                status_code=500,
+                detail="Unable to process workflow decision.",
+            ) from exc
+
+
+@router.post(
+    "/runs/{run_id}/approve",
+    response_model=OrchestrationResponse,
+)
+async def approve_run(
+    run_id: str,
+    request: Request,
+    payload: ApprovalRequest,
+):
+    return await resolve_approval(
+        request,
+        run_id,
+        True,
+        payload,
+    )
+
+
+@router.post(
+    "/runs/{run_id}/reject",
+    response_model=OrchestrationResponse,
+)
+async def reject_run(
+    run_id: str,
+    request: Request,
+    payload: ApprovalRequest,
+):
+    return await resolve_approval(
+        request,
+        run_id,
+        False,
+        payload,
+    )

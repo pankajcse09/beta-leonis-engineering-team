@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Query
 
-from jarvis_factory.api.schemas import (
+from beta_leonis.api.schemas import (
     ChatRequest,
     ChatResponse,
     SessionCreate,
@@ -13,21 +13,21 @@ from jarvis_factory.api.schemas import (
     MessageResponse,
 )
 
-from jarvis_factory.config.settings import get_settings
+from beta_leonis.config.settings import get_settings
 
-from jarvis_factory.integrations.llm import (
+from beta_leonis.integrations.llm import (
     LLMNotConfigured,
     ModelGateway,
     get_active_model,
     is_llm_configured,
 )
 
-from jarvis_factory.memory.store import ConversationStore
+from beta_leonis.memory.store import ConversationStore
 
 
 settings = get_settings()
 
-logger = logging.getLogger("jarvis")
+logger = logging.getLogger("beta_leonis")
 
 logging.basicConfig(
     level=getattr(logging, settings.log_level.upper(), logging.INFO),
@@ -48,7 +48,7 @@ async def lifespan(app: FastAPI):
 
     await app.state.memory_store.initialize()
 
-    logger.info("JARVIS persistent memory initialized")
+    logger.info("Beta Leonis persistent memory initialized")
 
     yield
 
@@ -68,7 +68,7 @@ async def root():
 
     return {
         "service": settings.app_name,
-        "message": "Welcome to JARVIS",
+        "message": "Welcome to Beta Leonis",
         "status": "online",
         "documentation": "/docs",
     }
@@ -112,13 +112,13 @@ async def system_status():
 
 
 # ------------------------------
-# JARVIS CHAT
+# Beta Leonis CHAT
 # ------------------------------
 
 @app.post(
     "/api/v1/chat",
     response_model=ChatResponse,
-    tags=["JARVIS Chat"],
+    tags=["Beta Leonis Chat"],
 )
 async def chat(request: ChatRequest):
 
@@ -143,7 +143,7 @@ async def chat(request: ChatRequest):
 
     except Exception as exc:
 
-        logger.exception("JARVIS AI request failed")
+        logger.exception("Beta Leonis AI request failed")
 
         raise HTTPException(
             status_code=502,
@@ -159,7 +159,7 @@ async def chat(request: ChatRequest):
     "/api/v1/sessions",
     response_model=SessionResponse,
     status_code=201,
-    tags=["JARVIS Memory"],
+    tags=["Beta Leonis Memory"],
 )
 async def create_session(request: SessionCreate):
 
@@ -171,7 +171,7 @@ async def create_session(request: SessionCreate):
 @app.get(
     "/api/v1/sessions",
     response_model=list[SessionResponse],
-    tags=["JARVIS Memory"],
+    tags=["Beta Leonis Memory"],
 )
 async def list_sessions():
 
@@ -182,7 +182,7 @@ async def list_sessions():
     "/api/v1/sessions/{session_id}/messages",
     response_model=MessageResponse,
     status_code=201,
-    tags=["JARVIS Memory"],
+    tags=["Beta Leonis Memory"],
 )
 async def save_message(
     session_id: str,
@@ -208,7 +208,7 @@ async def save_message(
 @app.get(
     "/api/v1/sessions/{session_id}/messages",
     response_model=list[MessageResponse],
-    tags=["JARVIS Memory"],
+    tags=["Beta Leonis Memory"],
 )
 async def get_messages(
     session_id: str,

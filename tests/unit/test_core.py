@@ -9,17 +9,17 @@ from pathlib import Path
 
 from tests import FAKE_CLAUDE
 
-from jarvis_factory.agents.cli_policies import AGENT_POLICIES, PLANNING_POLICY
-from jarvis_factory.agents.workspace_manager import WorkspaceManager
-from jarvis_factory.integrations.claude_cli import (
+from beta_leonis.agents.cli_policies import AGENT_POLICIES, PLANNING_POLICY
+from beta_leonis.agents.workspace_manager import WorkspaceManager
+from beta_leonis.integrations.claude_cli import (
     ClaudeCli,
     TerminalSessionManager,
     build_child_env,
     resolve_executable,
 )
-from jarvis_factory.memory.task_queue import PlanAlreadyImported, TaskQueueStore
-from jarvis_factory.orchestration.models import PlannedTask, TaskPlan
-from jarvis_factory.orchestration.planner import TaskPlanner
+from beta_leonis.memory.task_queue import PlanAlreadyImported, TaskQueueStore
+from beta_leonis.orchestration.models import PlannedTask, TaskPlan
+from beta_leonis.orchestration.planner import TaskPlanner
 
 
 def plan_document(tasks):
@@ -64,7 +64,7 @@ class WorkspaceManagerTests(unittest.TestCase):
 
     def test_subdirectory_validation(self):
         workspace = self.manager.create("project-x")
-        nested = self.manager.subdirectory(workspace, ".jarvis", "tasks", "t-1")
+        nested = self.manager.subdirectory(workspace, ".beta-leonis", "tasks", "t-1")
         self.assertTrue(nested.is_relative_to(workspace))
 
         for bad in ("..", "a/b", "."):
@@ -163,7 +163,7 @@ class TaskQueueMigrationTests(unittest.IsolatedAsyncioTestCase):
         await store.initialize()  # idempotent
 
         with sqlite3.connect(self.db) as conn:
-            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 3)
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 4)
             plan_columns = {row[1] for row in conn.execute("PRAGMA table_info(plans)")}
             self.assertTrue(
                 {"workflow_mode", "requirements_status", "auto_paused_reason"} <= plan_columns
@@ -250,7 +250,7 @@ class CliPolicyTests(unittest.TestCase):
         self.assertEqual(AGENT_POLICIES["code_reviewer"].permission_mode, "plan")
 
     def test_all_agents_have_policies(self):
-        from jarvis_factory.agents.registry import AgentRegistry
+        from beta_leonis.agents.registry import AgentRegistry
 
         self.assertEqual(
             {agent.agent_id for agent in AgentRegistry().list_agents()},
