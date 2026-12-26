@@ -21,6 +21,7 @@ import {
   Rocket,
   Sparkles,
   Sun,
+  Waypoints,
   Wifi,
   WifiOff,
 } from "lucide-react";
@@ -47,6 +48,7 @@ import {
 import { ToastProvider } from "./components/common";
 import { ActivityFeed, AgentCard, MetricCard, TaskTable } from "./components/dashboard";
 import { eventLabel } from "./lib/ui";
+import { AgentWorkflow } from "./pages/AgentWorkflow";
 import { ApprovalCenter } from "./pages/ApprovalCenter";
 import { BusinessPlanning } from "./pages/BusinessPlanning";
 import { RequirementsReview } from "./pages/RequirementsReview";
@@ -59,6 +61,7 @@ import "./App.css";
 
 type Page =
   | "overview"
+  | "workflow"
   | "business"
   | "requirements"
   | "builder"
@@ -71,6 +74,7 @@ type Page =
 
 const PAGES: Array<{ key: Page; label: string; title: string; icon: typeof Bot }> = [
   { key: "overview", label: "Overview", title: "Factory Overview", icon: LayoutDashboard },
+  { key: "workflow", label: "Agent Workflow", title: "Agent Workflow", icon: Waypoints },
   { key: "business", label: "Business Planning", title: "Business Planning", icon: Briefcase },
   { key: "requirements", label: "Requirements Review", title: "Requirements Review Center", icon: ClipboardCheck },
   { key: "builder", label: "Plan Builder", title: "Plan Builder", icon: Sparkles },
@@ -475,6 +479,22 @@ function Dashboard() {
                   <ActivityFeed events={events} error={activityError} />
                 </section>
               </>
+            )}
+
+            {page === "workflow" && (
+              <AgentWorkflow
+                plans={plans}
+                onOpenQueue={() => setPage("queue")}
+                onOpenApprovals={(planId) => {
+                  setApprovalPlanId(planId);
+                  setPage("approvals");
+                }}
+                onOpenRequirements={() => setPage("requirements")}
+                onOpenBuilder={(planId) => {
+                  setActivePlanningId(planId);
+                  setPage("builder");
+                }}
+              />
             )}
 
             {page === "business" && (

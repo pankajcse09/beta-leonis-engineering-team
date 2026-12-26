@@ -241,6 +241,7 @@ curl http://127.0.0.1:8000/api/v1/claude/status
 | Page | What it is for |
 | --- | --- |
 | **Overview** | Agent and task counts, plans awaiting approval, queued or blocked tasks, recent activity |
+| **Agent Workflow** | Animated map of a plan: every agent, its state, and each hand-off as it happens. Replay a past run or play a demo |
 | **Business Planning** | Describe a business need in plain language, refine the business plan with Beta Leonis, approve it (gate 1) |
 | **Requirements Review** | Review the Product Manager's SRS, requirements, stories and traceability; approve them (gate 2) |
 | **Plan Builder** | Create a plan, run Claude Code, preview and import `plan.json` |
@@ -254,6 +255,32 @@ curl http://127.0.0.1:8000/api/v1/claude/status
 **Theme.** Use the Light / Dark / System switch in the top bar. Colours are
 CSS custom properties defined in `apps/dashboard/src/theme.css` (one set per
 theme); the stylesheets reference them with `var(--c-…)`.
+
+### Watching the agents work
+
+**Agent Workflow** draws the selected plan from its real tasks and dependencies.
+
+- **Live** follows the plan: new events are read every 1.5 seconds. An orange
+  light travels along a wire when a task is handed on; blue marks the tools the
+  working agent is using.
+- **Replay** plays back the plan's recorded events (the first 500) with a
+  timeline and speed control. Nothing is run again.
+- **Demo** plays a made-up run. It never contacts the API.
+- Click a tile for its inputs, outputs, dependencies and the page where you act
+  on it. Drag to move, pinch or Ctrl/Cmd + scroll to zoom, **Follow** to keep
+  the working agent in view.
+
+| State | Meaning |
+| --- | --- |
+| Idle | Waiting for earlier work or an approval |
+| Ready | Queued; can be started |
+| Running | A Claude Code session is working on it |
+| Needs you | An approval is due, or a session ended (or was lost) and needs review |
+| Completed | Finished |
+| Error | Failed, or reported BLOCKED and paused the chain |
+
+With *reduce motion* switched on in your operating system, states still change
+but the travelling lights and camera moves are off.
 
 ### Creating a plan
 
