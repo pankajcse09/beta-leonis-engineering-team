@@ -19,7 +19,6 @@ import {
   Minus,
   PackageCheck,
   Plus,
-  Rotate3d,
   Stamp,
   SquareTerminal,
   UserRound,
@@ -94,7 +93,6 @@ export function WorkflowCanvas({
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
 
   const [following, setFollowing] = useState(true);
-  const [tilted, setTilted] = useState(true);
 
   const centreId = selectedId ?? focusId;
   const centre = graph.byId.get(centreId) ?? graph.nodes[0];
@@ -229,7 +227,7 @@ export function WorkflowCanvas({
 
   return (
     <div
-      className={`wf-stage${tilted ? " tilted" : ""}`}
+      className="wf-stage"
       ref={stage}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -380,9 +378,6 @@ export function WorkflowCanvas({
         </button>
         <button type="button" onClick={showAll} title="Show the whole workflow">
           <Maximize2 size={15} /> Show all
-        </button>
-        <button type="button" className={tilted ? "active" : ""} aria-pressed={tilted} onClick={() => setTilted((value) => !value)} title="Tilt the view">
-          <Rotate3d size={15} /> Tilt
         </button>
         <button type="button" aria-label="Zoom out" onClick={() => { setFollowing(false); engine.current?.zoomBy(1 / 1.25); }}>
           <Minus size={15} />

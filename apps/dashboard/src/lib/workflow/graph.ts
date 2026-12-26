@@ -178,21 +178,19 @@ export function buildGraph(plan: PlanLike, tasks: Task[], agentLabel: (id: strin
 
   const nodes: GraphNode[] = [];
   let x = 0;
-  columns.forEach((column, index) => {
+  columns.forEach((column) => {
     const wide = column.some((id) => describe(id).kind === "agent");
     const columnWidth = wide ? AGENT_SIZE.width : TILE_SIZE.width;
     column.forEach((id, row) => {
       const info = describe(id);
       const size = info.kind === "agent" ? AGENT_SIZE : TILE_SIZE;
       const offset = row - (column.length - 1) / 2;
-      // Single tiles step gently up and down so the wires curve.
-      const sway = column.length === 1 ? (index % 2 ? -26 : 26) : 0;
       nodes.push({
         id,
         ...info,
         ...size,
         x: x + (columnWidth - size.width) / 2,
-        y: offset * LANE_Y + sway - size.height / 2,
+        y: offset * LANE_Y - size.height / 2,
         lane: offset < 0 ? -1 : offset > 0 ? 1 : 0,
       });
     });

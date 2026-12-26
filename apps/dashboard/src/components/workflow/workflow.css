@@ -19,11 +19,7 @@
   border-radius: 14px;
   color: var(--wf-ink);
   color-scheme: dark;
-  background:
-    radial-gradient(90% 75% at 100% 0, #2f3d47 0, transparent 70%),
-    radial-gradient(70% 60% at 0 100%, #2a1a14 0, transparent 70%),
-    #131518;
-  perspective: 1500px;
+  background: #16191d;
   cursor: grab;
   touch-action: none;
   user-select: none;
@@ -32,8 +28,7 @@
 .wf-stage:active { cursor: grabbing; }
 .wf-empty { display: grid; place-items: center; color: var(--wf-quiet); font-size: 14px; cursor: default; }
 
-.wf-surface { position: absolute; inset: 0; transition: transform .7s cubic-bezier(.3, .7, .2, 1); }
-.wf-stage.tilted .wf-surface { inset: -14%; transform: rotateX(13deg) rotateY(-13deg) rotateZ(3deg); }
+.wf-surface { position: absolute; inset: 0; }
 
 .wf-grid {
   --cell: 132px;
@@ -45,7 +40,6 @@
     linear-gradient(90deg, rgba(205, 220, 232, .16) 1px, transparent 1px),
     radial-gradient(circle at 0 0, rgba(205, 220, 232, .2) 0 .8px, transparent 1.3px);
   background-size: var(--cell) var(--cell), var(--cell) var(--cell), var(--cell) var(--cell), calc(var(--cell) / 6) calc(var(--cell) / 6);
-  mask-image: radial-gradient(75% 75% at 50% 50%, #000 40%, transparent);
 }
 
 .wf-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
@@ -251,7 +245,7 @@
 .wf-transport input { flex: 1; min-width: 60px; accent-color: var(--wf-hot); }
 .wf-transport output { color: var(--wf-quiet); font-size: 12px; font-variant-numeric: tabular-nums; }
 
-.wf-log { position: absolute; bottom: 76px; left: 14px; z-index: 1; width: 292px; padding: 10px 14px; pointer-events: none; background: rgba(20, 23, 27, .62); }
+.wf-log { position: absolute; bottom: 76px; left: 14px; z-index: 1; width: 292px; padding: 10px 14px; pointer-events: none; background: #1b1f24; }
 .wf-log::before, .wf-log::after { position: absolute; width: 11px; height: 11px; content: ""; border: solid #aab3bc; }
 .wf-log::before { top: 0; left: 0; border-width: 1.5px 0 0 1.5px; }
 .wf-log::after { right: 0; bottom: 0; border-width: 0 1.5px 1.5px 0; }
@@ -328,5 +322,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .wf-tile, .wf-tool, .wf-link.live, .wf-surface { animation: none !important; transition: none; }
+  .wf-tile, .wf-tool, .wf-link.live { animation: none !important; transition: none; }
 }
