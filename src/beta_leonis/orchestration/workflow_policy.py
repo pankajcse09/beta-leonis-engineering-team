@@ -11,7 +11,9 @@
    Engineer tasks are dispatched one at a time by Beta Leonis and completed
    when Claude Code finishes with ``BETA-LEONIS-STATUS: COMPLETE`` in
    RESULT.md. Claude Code's own permission prompts are still answered by
-   the human in the terminal. Anything unexpected pauses the chain.
+   the human in the terminal. Anything unexpected pauses the chain, and
+   so does a Code Reviewer result whose ``BETA-LEONIS-RISK`` line says
+   HIGH or CRITICAL, or is missing.
 5. DevOps Engineer tasks stay manual (acknowledgement, start, submit).
 
 ``business_gated`` plans come from the Business Planning workflow: the
@@ -52,6 +54,16 @@ REQ_APPROVED = "approved"
 # still accepted so results written by earlier task instructions count.
 STATUS_MARKER = re.compile(
     r"^\s*(?:BETA-LEONIS|JARVIS)-STATUS:\s*(COMPLETE|BLOCKED|FAILED)\b[:\s-]*(.*)$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+# Agents that must rate the work they looked at before the chain continues.
+RISK_AGENTS = ("code_reviewer",)
+RISK_LEVELS = ("NONE", "LOW", "MEDIUM", "HIGH", "CRITICAL")
+STOP_RISKS = {"HIGH", "CRITICAL"}
+
+RISK_MARKER = re.compile(
+    r"^[ \t]*BETA-LEONIS-RISK:[ \t]*(NONE|LOW|MEDIUM|HIGH|CRITICAL)\b(.*)$",
     re.IGNORECASE | re.MULTILINE,
 )
 
@@ -149,6 +161,42 @@ def parse_result_status(text: str | None) -> tuple[str | None, str]:
 
     last = matches[-1]
     return last.group(1).upper(), last.group(2).strip()[:500]
+
+
+def parse_result_risk(text: str | None) -> tuple[str | None, str]:
+    """Return (risk, note) from the highest BETA-LEONIS-RISK line, if any.
+
+    The highest line wins, not the last, so a serious finding cannot be
+    hidden by a milder line further down.
+    """
+
+    matches = list(RISK_MARKER.finditer(text or ""))
+
+    if not matches:
+        return None, ""
+
+    worst = max(matches, key=lambda match: RISK_LEVELS.index(match.group(1).upper()))
+    return worst.group(1).upper(), worst.group(2).strip(" \t:-")[:500]
+
+
+def risk_stop_reason(task: dict, text: str | None) -> str | None:
+    """Why a COMPLETE result must still wait for the human (None if it need not)."""
+
+    if task["assigned_agent_id"] not in RISK_AGENTS:
+        return None
+
+    risk, note = parse_result_risk(text)
+
+    if risk is None:
+        return (
+            f"{task['task_id']} finished without a valid 'BETA-LEONIS-RISK' line in RESULT.md. "
+            "Read the review before continuing."
+        )
+
+    if risk in STOP_RISKS:
+        return f"{task['task_id']} reported {risk} risk" + (f": {note}" if note else ".")
+
+    return None
 
 
 def chain_summary(plan: dict, tasks: list[dict], req_state: str | None) -> dict:

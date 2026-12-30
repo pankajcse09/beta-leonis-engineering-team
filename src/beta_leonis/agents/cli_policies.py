@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from beta_leonis.agents.workspace_manager import PROJECT_ROOT
+from beta_leonis.orchestration.workflow_policy import RISK_AGENTS
 
 
 # External side effects are never performed by Beta Leonis agents.
@@ -296,12 +297,18 @@ PLANNING_SYSTEM_APPEND = (
 
 
 def build_execution_prompt(task_dir_relative: str, policy: CliPolicy) -> str:
+    risk_line = (
+        "with a 'BETA-LEONIS-RISK: <level>' line directly above it as TASK.md explains, "
+        if policy.key in RISK_AGENTS
+        else ""
+    )
     return (
         f"Read {task_dir_relative}/TASK.md and carry out that single task "
         f"as the Beta Leonis {policy.display_name}. When you are finished, write "
         f"a concise result summary to {task_dir_relative}/RESULT.md as your "
         "very last action, ending with the line 'BETA-LEONIS-STATUS: COMPLETE' "
         "(or 'BETA-LEONIS-STATUS: BLOCKED: <reason>' if you could not finish), "
+        f"{risk_line}"
         "and stop. Do not start any other task."
     )
 
@@ -348,6 +355,22 @@ def render_task_instructions(
         + "\n".join(f"- `{path}`" for path in approved_inputs)
         + "\n"
         if approved_inputs
+        else ""
+    )
+
+    risk_section = (
+        """
+Directly above the status line, rate the most serious open finding with one line:
+
+- `BETA-LEONIS-RISK: NONE`, `LOW` or `MEDIUM` when the work can move on, or
+- `BETA-LEONIS-RISK: HIGH: <reason>` or `BETA-LEONIS-RISK: CRITICAL: <reason>`
+  when a human must look first. Use this for security holes, data loss, broken
+  access control, or a required change that must be made before release.
+
+HIGH, CRITICAL or a missing line stops the automatic chain. Rate the risk
+honestly; finishing your review is COMPLETE even when the risk is HIGH.
+"""
+        if policy.key in RISK_AGENTS
         else ""
     )
 
@@ -420,7 +443,7 @@ afterwards) and end it with exactly one status line:
 
 - `BETA-LEONIS-STATUS: COMPLETE` when the task is done, or
 - `BETA-LEONIS-STATUS: BLOCKED: <reason>` when you could not finish it.
-
+{risk_section}
 Then stop. Beta Leonis uses this line to decide whether the work is ready for
 the next step; anything other than COMPLETE is sent to the human operator.
 """

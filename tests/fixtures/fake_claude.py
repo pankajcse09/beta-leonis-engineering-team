@@ -16,11 +16,15 @@ def write_result(task_id, mode):
     path = os.path.join(".beta-leonis", "tasks", task_id, "RESULT.md")
     status = (
         "BETA-LEONIS-STATUS: COMPLETE"
-        if mode == "complete"
+        if mode.startswith("complete")
         else "BETA-LEONIS-STATUS: BLOCKED: missing database credentials"
     )
+    risk = {
+        "complete": "BETA-LEONIS-RISK: LOW\n",
+        "complete-high-risk": "BETA-LEONIS-RISK: HIGH: SQL injection in the search endpoint\n",
+    }.get(mode, "")
     with open(path, "w", encoding="utf-8") as handle:
-        handle.write("# Result for %s\n\nDid the work.\n\n%s\n" % (task_id, status))
+        handle.write("# Result for %s\n\nDid the work.\n\n%s%s\n" % (task_id, risk, status))
 
 
 def _envelope(text, is_error=False):
@@ -193,7 +197,7 @@ def main(argv):
         with open(".fake-auto", encoding="utf-8") as handle:
             mode = handle.read().strip().lower()
         match = re.search(r"\.beta-leonis/tasks/([A-Za-z0-9_-]+)/", " ".join(argv))
-        if match and mode in {"complete", "blocked"}:
+        if match and mode in {"complete", "complete-high-risk", "complete-no-risk", "blocked"}:
             write_result(match.group(1), mode)
             print("AUTO RESULT WRITTEN %s" % mode, flush=True)
 

@@ -233,6 +233,55 @@ class GatedWorkflowTests(ApiHelpers, unittest.TestCase):
         )
         self.assertEqual(self.workflow(plan_id)["chain_state"], "paused")
 
+    def run_chain_until_paused(self, mode):
+        plan_id = self.approved_plan()
+        req = f"{plan_id[:8]}-req"
+        self.run_pm_task(req)
+        self.submit(req)
+        self.set_fake_mode(plan_id, mode)
+        self.client.post(f"/api/v1/orchestration/plans/{plan_id}/requirements/approve", json={}, headers=ORIGIN)
+        workflow = wait_for(
+            lambda: (lambda w: w if w["chain_state"] == "paused" else None)(self.workflow(plan_id)),
+            timeout=60,
+        )
+        return plan_id, workflow["auto_paused_reason"]
+
+    def test_high_risk_review_stops_chain_until_human_decides(self):
+        plan_id, reason = self.run_chain_until_paused("complete-high-risk")
+        review, qa, ops = (f"{plan_id[:8]}-{s}" for s in ("review", "qa", "ops"))
+
+        self.assertEqual(reason, f"{review} reported HIGH risk: SQL injection in the search endpoint")
+        statuses = self.tasks(plan_id)
+        self.assertEqual(statuses[review]["status"], "running")
+        self.assertEqual(statuses[ops]["status"], "blocked")
+        self.assertFalse(self.client.get(f"/api/v1/tasks/{qa}/executions").json()["executions"])
+
+        # Resume alone cannot skip the finding.
+        resume_url = f"/api/v1/orchestration/plans/{plan_id}/auto-chain/resume"
+        self.assertEqual(self.client.post(resume_url, headers=ORIGIN).status_code, 409)
+
+        # The human accepts the risk, then resumes.
+        self.submit(review, "Risk accepted by the operator.")
+        self.assertEqual(self.client.post(resume_url, headers=ORIGIN).status_code, 200)
+        wait_for(lambda: self.tasks(plan_id)[qa]["status"] == "completed", timeout=30)
+
+        events = self.client.get(f"/api/v1/orchestration/runs/{plan_id}/events").json()["items"]
+        accepted = [e for e in events if e["event_type"] == "task_result_submitted" and e["task_id"] == review]
+        self.assertEqual([e["actor"] for e in accepted], ["owner"])
+
+    def test_review_without_risk_line_stops_chain(self):
+        plan_id, reason = self.run_chain_until_paused("complete-no-risk")
+        review = f"{plan_id[:8]}-review"
+        self.assertIn(f"{review} finished without a valid 'BETA-LEONIS-RISK' line", reason)
+        self.assertEqual(self.tasks(plan_id)[review]["status"], "running")
+
+    def test_only_reviewer_instructions_ask_for_risk(self):
+        plan_id, _reason = self.run_chain_until_paused("complete-high-risk")
+        for suffix, expected in (("impl", False), ("review", True)):
+            executions = self.client.get(f"/api/v1/tasks/{plan_id[:8]}-{suffix}/executions").json()["executions"]
+            text = Path(executions[0]["instruction_file"]).read_text()
+            self.assertEqual("BETA-LEONIS-RISK: HIGH" in text, expected)
+
     def test_manual_plans_have_no_requirements_gate(self):
         self.service.workflow_mode = "manual"
         plan_id = self.approved_plan()
