@@ -1893,3 +1893,28 @@ ol.plan-items li::before, .plan-items li.muted-text::before { content: none; }
   .business-list { position: static; }
   .two-col { grid-template-columns: 1fr; }
 }
+
+/* Orchestrator */
+.orch-list { display: grid; gap: 14px; }
+.orch-card { border-left: 3px solid var(--progress-running); }
+.orch-card.human { border-left-color: var(--c-text-f0c97c); }
+.orch-card.done { border-left-color: var(--progress-done); }
+.orch-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+.orch-card .orch-head h3 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.orch-tasks { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; padding: 0; }
+.orch-tasks li { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border: 1px solid var(--c-line-26334a); border-radius: 8px; font-size: 11px; }
+.orch-tasks li.current { border-color: var(--c-line-3f70c4); background: var(--c-bg-17233a); }
+.orch-step { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 12px; font-size: 13px; color: var(--c-text-dfe7f5); }
+.orch-step svg { flex-shrink: 0; margin-top: 1px; }
+.orch-step p { margin: 3px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+.orch-findings { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 5px; font-size: 12px; color: var(--c-text-f0c97c); }
+.orch-findings li { display: flex; gap: 6px; overflow-wrap: anywhere; }
+.orch-findings svg { flex-shrink: 0; margin-top: 2px; }
+.orch-form { display: grid; gap: 8px; margin-bottom: 12px; font-size: 12px; color: var(--c-text-a7b5ca); }
+.orch-form textarea, .orch-form select { padding: 8px; border: 1px solid var(--c-line-35435b); border-radius: 7px; background: var(--c-bg-0d1526); color: var(--c-text-dfe7f5); font: inherit; }
+.orch-form textarea { width: 100%; resize: vertical; }
+.orch-check { display: flex; align-items: center; gap: 7px; }
+.orch-rules { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.orch-rules li { display: flex; gap: 9px; font-size: 12px; color: var(--c-text-a7b5ca); line-height: 1.5; }
+.orch-rules svg { flex-shrink: 0; margin-top: 2px; color: var(--progress-done); }
+.orch-rules strong { display: block; color: var(--c-text-dfe7f5); }

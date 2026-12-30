@@ -125,6 +125,11 @@ export const EVENT_LABELS: Record<string, string> = {
   auto_task_dispatched: "Automatic task dispatched",
   auto_chain_paused: "Automatic chain paused",
   auto_chain_resumed: "Automatic chain resumed",
+  guardrails_passed: "Guardrails passed",
+  guardrails_stopped: "Guardrails stopped the task",
+  guardrails_accepted: "Security finding accepted by you",
+  observation_routed: "Finding routed to the responsible agent",
+  task_sent_back: "Task sent back for changes",
 };
 
 export const CHAIN_LABELS: Record<string, string> = {
