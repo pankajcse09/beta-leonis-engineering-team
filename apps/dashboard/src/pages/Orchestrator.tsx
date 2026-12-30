@@ -7,6 +7,7 @@ import {
   type OrchestratorDecision,
   type OrchestratorItem,
   type OrchestratorOverview,
+  type RequirementsChange,
 } from "../api";
 import { AgentChip, EmptyState, InlineError, LoadingBlock, StatusBadge } from "../components/common";
 import { agentName, planTitle, useToast } from "../lib/ui";
@@ -29,6 +30,8 @@ const SAVED: Record<OrchestratorDecision["action"], string> = {
   send_back: "Sent back with your feedback.",
   pause: "Paused. A running task is allowed to finish.",
   resume: "Resumed.",
+  approve_change: "New version approved. The engineering work starts again on it.",
+  reject_change: "Change rejected. The approved requirements are restored.",
 };
 
 const text = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
@@ -83,7 +86,7 @@ export function Orchestrator({
             {data.items.map((item) => (
               // A new step starts with an empty form.
               <PlanCard
-                key={`${item.plan_id}:${item.step.kind}:${item.step.task_id}`}
+                key={`${item.plan_id}:${item.step.kind}:${item.step.task_id}:${item.step.change?.version ?? ""}`}
                 item={item}
                 onChanged={changed}
                 {...links}
@@ -116,6 +119,39 @@ export function Orchestrator({
         </ul>
       </section>
     </>
+  );
+}
+
+/** Exactly what the human would approve. */
+function Change({ change, by }: { change: RequirementsChange; by: string | null }) {
+  return (
+    <div className="orch-change">
+      <p>
+        You approved version {change.approved_version}. This would be version {change.version}
+        {by ? `, proposed by the ${agentName(by)}` : ""}. If you approve it, all engineering work done so far runs again
+        on the new version. If you reject it, the approved files are restored.
+      </p>
+      {change.request && (
+        <blockquote>
+          <strong>Requested change:</strong> {change.request}
+        </blockquote>
+      )}
+      {change.files.map((file) => (
+        <details key={file.path} open={change.files.length < 4}>
+          <summary>
+            {file.path} <span className="muted-text">{file.status}</span>
+          </summary>
+          <pre>
+            {file.diff.split("\n").map((line, index) => (
+              <span key={index} className={line.startsWith("+") ? "added" : line.startsWith("-") ? "removed" : ""}>
+                {line || " "}
+              </span>
+            ))}
+          </pre>
+          {file.truncated && <p>Only the first lines are shown. Open the file to read all of it.</p>}
+        </details>
+      ))}
+    </div>
   );
 }
 
@@ -165,11 +201,15 @@ function PlanCard({ item, onChanged, ...links }: Links & { item: OrchestratorIte
         {step.owner === "human" ? <UserRound size={18} aria-hidden /> : <Bot size={18} aria-hidden />}
         <div>
           <strong>
-            {step.agent_id ? `${agentName(step.agent_id)}: ${step.title}` : step.owner === "done" ? "Done" : "Next step"}
+            {step.change
+              ? "Approval needed again"
+              : step.agent_id ? `${agentName(step.agent_id)}: ${step.title}` : step.owner === "done" ? "Done" : "Next step"}
           </strong>
           <p>{step.message}</p>
         </div>
       </div>
+
+      {step.change && <Change change={step.change} by={step.agent_id} />}
 
       {(step.findings.length > 0 || step.observations.length > 0 || step.risk) && (
         <ul className="orch-findings" aria-label="Findings">
@@ -191,6 +231,20 @@ function PlanCard({ item, onChanged, ...links }: Links & { item: OrchestratorIte
             </li>
           ))}
         </ul>
+      )}
+
+      {step.change && (
+        <div className="orch-form">
+          <label htmlFor={`${id}-comment`}>Comment (required to reject)</label>
+          <textarea
+            id={`${id}-comment`}
+            rows={2}
+            maxLength={2000}
+            value={comment}
+            onChange={(event) => setComment(event.target.value)}
+            placeholder="Why, so the agent can continue"
+          />
+        </div>
       )}
 
       {step.kind === "review_result" && (
@@ -230,6 +284,26 @@ function PlanCard({ item, onChanged, ...links }: Links & { item: OrchestratorIte
       )}
 
       <div className="button-row">
+        {step.change && (
+          <>
+            <button
+              type="button"
+              className="success-button"
+              disabled={busy}
+              onClick={() => void decide({ action: "approve_change", comment, version: step.change!.version })}
+            >
+              <Check size={14} /> Approve new version
+            </button>
+            <button
+              type="button"
+              className="danger-button"
+              disabled={busy || comment.trim().length < 5}
+              onClick={() => void decide({ action: "reject_change", comment, version: step.change!.version })}
+            >
+              <Undo2 size={14} /> Reject and restore
+            </button>
+          </>
+        )}
         {can("accept") && (
           <button
             type="button"

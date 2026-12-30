@@ -115,7 +115,7 @@ class TaskQueueStore:
     # Schema migrations
     # ------------------------------------------------------------
 
-    SCHEMA_VERSION = 4
+    SCHEMA_VERSION = 5
 
     async def _migrate(self, db):
         """Apply additive, idempotent schema migrations.
@@ -141,7 +141,38 @@ class TaskQueueStore:
         if version < 3:
             await self._migrate_v3(db)
 
-        await self._migrate_v4(db)
+        if version < 4:
+            await self._migrate_v4(db)
+
+        await self._migrate_v5(db)
+
+    async def _migrate_v5(self, db):
+        """v5: versions of the approved requirements (new table only)."""
+
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            await db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS requirements_baselines (
+                    plan_id TEXT NOT NULL,
+                    version INTEGER NOT NULL,
+                    status TEXT NOT NULL,          -- approved | proposed | rejected
+                    files TEXT NOT NULL,           -- JSON: path -> content
+                    request TEXT,                  -- change an agent asked for in words
+                    task_id TEXT,                  -- task whose agent proposed it
+                    comment TEXT,
+                    created_at TEXT NOT NULL,
+                    decided_at TEXT,
+                    PRIMARY KEY (plan_id, version),
+                    FOREIGN KEY(plan_id) REFERENCES plans(plan_id) ON DELETE CASCADE
+                )
+                """
+            )
+            await db.execute("PRAGMA user_version = 5")
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            raise
 
     async def _migrate_v4(self, db):
         """v4: project renamed to Beta Leonis; task files moved from
@@ -1875,7 +1906,7 @@ class TaskQueueStore:
             cursor = await db.execute(
                 """
                 SELECT * FROM task_events
-                WHERE task_id = ? AND event_type IN ('task_sent_back', 'observation_routed')
+                WHERE task_id = ? AND event_type IN ('task_sent_back', 'observation_routed', 'task_reopened')
                   AND event_id > COALESCE(
                       (SELECT MAX(event_id) FROM task_events
                        WHERE task_id = ? AND event_type = 'task_completed'), 0)
@@ -2031,6 +2062,227 @@ class TaskQueueStore:
                 raise
 
         return await self.get_task(target_task_id)
+
+    # ------------------------------------------------------------
+    # Versions of the approved requirements
+    # ------------------------------------------------------------
+
+    async def _requirements_version(self, plan_id: str, status: str) -> dict | None:
+        async with aiosqlite.connect(self.database_path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute(
+                "SELECT * FROM requirements_baselines WHERE plan_id = ? AND status = ? ORDER BY version DESC LIMIT 1",
+                (plan_id, status),
+            )
+            row = await cursor.fetchone()
+        return {**dict(row), "files": json.loads(row["files"])} if row else None
+
+    async def approved_requirements(self, plan_id: str) -> dict | None:
+        """The version the human approved last."""
+        return await self._requirements_version(plan_id, "approved")
+
+    async def proposed_requirements(self, plan_id: str) -> dict | None:
+        """The change that waits for the human, if any."""
+        return await self._requirements_version(plan_id, "proposed")
+
+    @staticmethod
+    async def _next_requirements_version(db, plan_id: str) -> int:
+        cursor = await db.execute(
+            "SELECT COALESCE(MAX(version), 0) + 1 FROM requirements_baselines WHERE plan_id = ?", (plan_id,)
+        )
+        return (await cursor.fetchone())[0]
+
+    async def save_approved_requirements(self, plan_id: str, files: dict, comment: str | None) -> int:
+        """Store what the human approves. The same content keeps its version."""
+
+        current = await self.approved_requirements(plan_id)
+        if current and current["files"] == files:
+            return current["version"]
+
+        now = self._now()
+        async with aiosqlite.connect(self.database_path) as db:
+            await db.execute("PRAGMA foreign_keys=ON")
+            await db.execute("BEGIN IMMEDIATE")
+            version = await self._next_requirements_version(db, plan_id)
+            await db.execute(
+                """
+                INSERT INTO requirements_baselines (plan_id, version, status, files, comment, created_at, decided_at)
+                VALUES (?, ?, 'approved', ?, ?, ?, ?)
+                """,
+                (plan_id, version, json.dumps(files), comment, now, now),
+            )
+            await db.commit()
+        return version
+
+    async def propose_requirements_change(
+        self, plan_id: str, files: dict, request: str | None, task_id: str | None
+    ) -> int:
+        """Record a change and withdraw the approval until the human decides."""
+
+        now = self._now()
+        async with aiosqlite.connect(self.database_path) as db:
+            db.row_factory = aiosqlite.Row
+            await db.execute("PRAGMA foreign_keys=ON")
+            await db.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = await db.execute(
+                    "SELECT * FROM requirements_baselines WHERE plan_id = ? AND status = 'proposed'", (plan_id,)
+                )
+                earlier = await cursor.fetchone()
+                if earlier and json.loads(earlier["files"]) == files and (earlier["request"] or None) == request:
+                    await db.rollback()
+                    return earlier["version"]
+                if earlier:
+                    # Changed again before the decision: the human must see the latest.
+                    await db.execute(
+                        "UPDATE requirements_baselines SET status = 'rejected', comment = 'Replaced by a later change', "
+                        "decided_at = ? WHERE plan_id = ? AND version = ?",
+                        (now, plan_id, earlier["version"]),
+                    )
+                    request = request or earlier["request"]
+                    task_id = task_id or earlier["task_id"]
+                version = await self._next_requirements_version(db, plan_id)
+                await db.execute(
+                    """
+                    INSERT INTO requirements_baselines (plan_id, version, status, files, request, task_id, created_at)
+                    VALUES (?, ?, 'proposed', ?, ?, ?, ?)
+                    """,
+                    (plan_id, version, json.dumps(files), request, task_id, now),
+                )
+                await db.execute(
+                    "UPDATE plans SET requirements_status = 'change_proposed', updated_at = ? WHERE plan_id = ?",
+                    (now, plan_id),
+                )
+                await self._add_event(
+                    db,
+                    plan_id,
+                    "requirements_change_proposed",
+                    task_id=task_id,
+                    actor="beta-leonis-guardrails",
+                    details={"version": version, "request": request},
+                )
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+        return version
+
+    async def decide_requirements_change(
+        self, plan_id: str, version: int, approve: bool, files: dict | None = None, comment: str | None = None
+    ):
+        """Approve a change and restart the engineering work on it, or reject it.
+
+        Work done under the old version does not count for the new one, so
+        after an approval every engineering task that already ran runs again.
+        """
+
+        now = self._now()
+        async with aiosqlite.connect(self.database_path) as db:
+            db.row_factory = aiosqlite.Row
+            await db.execute("PRAGMA foreign_keys=ON")
+            await db.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = await db.execute(
+                    """
+                    UPDATE requirements_baselines
+                    SET status = ?, files = COALESCE(?, files), comment = ?, decided_at = ?
+                    WHERE plan_id = ? AND version = ? AND status = 'proposed'
+                    """,
+                    (
+                        "approved" if approve else "rejected",
+                        json.dumps(files) if files is not None else None,
+                        comment,
+                        now,
+                        plan_id,
+                        version,
+                    ),
+                )
+                if cursor.rowcount != 1:
+                    raise ValueError("This change is no longer waiting for a decision.")
+
+                await db.execute(
+                    """
+                    UPDATE plans
+                    SET requirements_status = ?, requirements_decided_at = ?, updated_at = ?,
+                        auto_paused_reason = CASE WHEN ? THEN NULL ELSE auto_paused_reason END,
+                        execution_status = CASE WHEN ? THEN 'running' ELSE execution_status END
+                    WHERE plan_id = ?
+                    """,
+                    (REQ_APPROVED, now, now, approve, approve, plan_id),
+                )
+                await self._add_event(
+                    db,
+                    plan_id,
+                    "requirements_change_approved" if approve else "requirements_change_rejected",
+                    actor="owner",
+                    details={"version": version, "comment": (comment or "")[:2000]},
+                )
+
+                if approve:
+                    await self._restart_engineering(db, plan_id, version, now)
+
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+
+    async def _restart_engineering(self, db, plan_id: str, version: int, now: str):
+        cursor = await db.execute("SELECT * FROM tasks WHERE plan_id = ?", (plan_id,))
+        tasks = {task["task_id"]: task for task in map(self._decode_task, await cursor.fetchall())}
+        done = {
+            task_id
+            for task_id, task in tasks.items()
+            if task["assigned_agent_id"] == REQUIREMENTS_AGENT and task["status"] == TaskStatus.COMPLETED.value
+        }
+
+        for task_id, task in tasks.items():
+            if task["assigned_agent_id"] == REQUIREMENTS_AGENT or task["status"] == TaskStatus.CANCELLED.value:
+                continue
+            status = TaskStatus.QUEUED.value if set(task["depends_on"]) <= done else TaskStatus.BLOCKED.value
+            await db.execute(
+                """
+                UPDATE task_executions
+                SET status = 'cancelled', error = 'The approved requirements changed', updated_at = ?,
+                    finished_at = COALESCE(finished_at, ?)
+                WHERE task_id = ? AND status IN ('prepared', 'running', 'awaiting_review')
+                """,
+                (now, now, task_id),
+            )
+            await db.execute(
+                """
+                UPDATE tasks
+                SET status = ?, completed_at = NULL, updated_at = ?,
+                    max_attempts = MAX(max_attempts, attempt_count + 1)
+                WHERE task_id = ?
+                """,
+                (status, now, task_id),
+            )
+            if task["attempt_count"]:
+                await self._add_event(
+                    db,
+                    plan_id,
+                    "task_reopened",
+                    task_id=task_id,
+                    from_status=task["status"],
+                    to_status=status,
+                    actor="owner",
+                    details={
+                        "feedback": (
+                            f"The human approved version {version} of the requirements. Compare your earlier "
+                            "work with the approved documents as they are now and update whatever no longer fits."
+                        ),
+                        "version": version,
+                    },
+                )
+            elif task["status"] != status:
+                await self._add_event(
+                    db,
+                    plan_id,
+                    "dependency_satisfied" if status == TaskStatus.QUEUED.value else "dependency_reopened",
+                    task_id=task_id,
+                    from_status=task["status"],
+                    to_status=status,
+                )
 
     async def set_auto_pause(self, plan_id: str, reason: str | None, actor: str = "beta-leonis"):
         """Pause (reason) or resume (None) the automatic chain of a plan."""

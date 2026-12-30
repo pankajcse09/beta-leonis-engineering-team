@@ -30,6 +30,8 @@ def write_result(task_id, mode):
     risk = {
         "complete-secret": "BETA-LEONIS-RISK: LOW\n",
         "complete-owasp": "BETA-LEONIS-RISK: LOW\n",
+        "complete-change-request": "BETA-LEONIS-CHANGE-REQUEST: Export orders as CSV\nBETA-LEONIS-RISK: LOW\n",
+        "complete-change": "BETA-LEONIS-RISK: LOW\n",
         "complete-code-finding": "BETA-LEONIS-RISK: %s\n" % ("HIGH" if first else "LOW"),
         "complete-design-finding": "BETA-LEONIS-RISK: MEDIUM\n",
         "complete": "BETA-LEONIS-RISK: LOW\n",
@@ -212,7 +214,7 @@ def main(argv):
         with open(".fake-auto", encoding="utf-8") as handle:
             mode = handle.read().strip().lower()
         match = re.search(r"\.beta-leonis/tasks/([A-Za-z0-9_-]+)/", " ".join(argv))
-        if match and mode in {"complete", "complete-high-risk", "complete-no-risk", "complete-edits", "complete-secret", "complete-code-finding", "complete-design-finding", "complete-owasp", "blocked"}:
+        if match and mode in {"complete", "complete-high-risk", "complete-no-risk", "complete-edits", "complete-secret", "complete-code-finding", "complete-design-finding", "complete-owasp", "complete-change", "complete-change-request", "blocked"}:
             if mode == "complete-edits":
                 with open("app.py", "a", encoding="utf-8") as handle:
                     handle.write("# edited by %s\n" % match.group(1))
@@ -222,6 +224,11 @@ def main(argv):
             if mode == "complete-owasp" and match.group(1).endswith("-impl"):
                 with open("db.py", "w", encoding="utf-8") as handle:
                     handle.write("db.execute(f\"SELECT * FROM t WHERE id={x}\")\n")
+            if mode == "complete-change":
+                srs = os.path.join(".beta-leonis", "approved", "SRS.md")
+                target = srs if os.path.exists(srs) else os.path.join("docs", "requirements", "requirements.md")
+                with open(target, "a", encoding="utf-8") as handle:
+                    handle.write("Guests can check out without an account.\n")
             write_result(match.group(1), mode)
             print("AUTO RESULT WRITTEN %s" % mode, flush=True)
 

@@ -34,7 +34,7 @@ export interface WorkflowGraph {
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
 }
 
-export type RequirementsGate = "none" | "waiting" | "pending" | "approved";
+export type RequirementsGate = "none" | "waiting" | "pending" | "approved" | "changed";
 
 /** Everything the page needs to colour the graph at one moment in time. */
 export interface WorkflowSnapshot {
@@ -294,7 +294,7 @@ export function nodeStates(graph: WorkflowGraph, snapshot: WorkflowSnapshot): Re
       const held =
         state === "queued" &&
         node.agentId !== REQUIREMENTS_AGENT &&
-        (snapshot.requirements === "waiting" || snapshot.requirements === "pending");
+        ["waiting", "pending", "changed"].includes(snapshot.requirements);
       result[node.id] = held ? "idle" : state;
     } else if (node.id === START) result[node.id] = "completed";
     else if (node.id === PLANNER) result[node.id] = draft ? (snapshot.planningActive ? "running" : "queued") : "completed";
@@ -308,7 +308,11 @@ export function nodeStates(graph: WorkflowGraph, snapshot: WorkflowSnapshot): Re
             : "completed";
     else if (node.id === REQUIREMENTS_GATE)
       result[node.id] =
-        snapshot.requirements === "approved" ? "completed" : snapshot.requirements === "pending" ? "review" : "idle";
+        snapshot.requirements === "approved"
+          ? "completed"
+          : snapshot.requirements === "pending" || snapshot.requirements === "changed"
+            ? "review"
+            : "idle";
     else {
       const open = taskNodes.filter((item) => !["completed", "cancelled"].includes(taskState(item.taskId!, snapshot)));
       result[node.id] = taskNodes.length && !open.length && !rejected ? "completed" : "idle";
@@ -320,7 +324,9 @@ export function nodeStates(graph: WorkflowGraph, snapshot: WorkflowSnapshot): Re
 const FOCUS_ORDER: NodeState[] = ["running", "checking", "error", "review", "queued"];
 
 /** The tile the camera follows: where work is happening, or what needs you. */
-export function focusNode(graph: WorkflowGraph, states: Record<string, NodeState>): string {
+export function focusNode(graph: WorkflowGraph, states: Record<string, NodeState>, requirementsChanged = false): string {
+  // A withdrawn approval holds everything, so it matters more than the task that caused it.
+  if (requirementsChanged && states[REQUIREMENTS_GATE] === "review") return REQUIREMENTS_GATE;
   for (const state of FOCUS_ORDER) {
     const match = graph.nodes.find((node) => states[node.id] === state);
     if (match) return match.id;
@@ -336,6 +342,7 @@ export function orchestratorStatus(
   snapshot: WorkflowSnapshot,
 ): { state: "standby" | "active" | "paused"; text: string } {
   if (!graph.orchestrator.automatic) return { state: "standby", text: "You start each task" };
+  if (snapshot.requirements === "changed") return { state: "paused", text: "Requirements changed. Approve again" };
   if (snapshot.pausedReason) return { state: "paused", text: "Stopped. Waiting for you" };
 
   const find = (test: (id: string) => boolean) => graph.nodes.find((node) => node.taskId && test(node.taskId));
@@ -378,6 +385,8 @@ export function liveSnapshot(
       ? "none"
       : plan.requirements_state === "approved"
         ? "approved"
+        : plan.requirements_state === "change_proposed"
+          ? "changed"
         : requirementsPending
           ? "pending"
           : plan.requirements_state === "not_required"

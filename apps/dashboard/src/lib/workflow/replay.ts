@@ -52,6 +52,9 @@ const VISIBLE = new Set([
   "guardrails_stopped",
   "task_sent_back",
   "observation_routed",
+  "requirements_change_proposed",
+  "requirements_change_approved",
+  "requirements_change_rejected",
 ]);
 
 export const isVisible = (event: ActivityEvent) => VISIBLE.has(event.event_type);
@@ -90,6 +93,7 @@ export function snapshotAt(
   let planningActive = false;
   let approved = false;
   let pending = false;
+  let changed = false;
   let pausedReason: string | null = null;
 
   for (const event of events.slice(0, count)) {
@@ -165,6 +169,7 @@ export function snapshotAt(
         if (event.actor === "owner") pausedReason = null;
         break;
       case "observation_routed":
+      case "task_reopened":
         if (task) task.feedback = text(event.details.feedback);
         break;
       case "requirements_generation_started":
@@ -188,6 +193,16 @@ export function snapshotAt(
         pending = false;
         pausedReason = null;
         break;
+      case "requirements_change_proposed":
+        changed = true;
+        break;
+      case "requirements_change_approved":
+        pausedReason = null;
+        changed = false;
+        break;
+      case "requirements_change_rejected":
+        changed = false;
+        break;
       case "auto_chain_paused":
         pausedReason = text(event.details.reason) ?? "Paused.";
         break;
@@ -202,7 +217,7 @@ export function snapshotAt(
   return {
     planStatus,
     planningActive,
-    requirements: !gated ? "none" : approved ? "approved" : pending || productDone ? "pending" : "waiting",
+    requirements: !gated ? "none" : changed ? "changed" : approved ? "approved" : pending || productDone ? "pending" : "waiting",
     pausedReason,
     tasks: state,
   };
@@ -236,6 +251,12 @@ export function effectsFor(event: ActivityEvent, graph: WorkflowGraph): Workflow
       return graph.byId.has(REQUIREMENTS_GATE)
         ? [{ type: "burst", node: REQUIREMENTS_GATE, tone: "done" }, ...send(REQUIREMENTS_GATE)]
         : [];
+    case "requirements_change_proposed":
+      return [{ type: "burst", node: REQUIREMENTS_GATE, tone: "error" }];
+    case "requirements_change_approved":
+      return [{ type: "burst", node: REQUIREMENTS_GATE, tone: "done" }, ...send(REQUIREMENTS_GATE)];
+    case "requirements_change_rejected":
+      return [{ type: "burst", node: REQUIREMENTS_GATE, tone: "done" }];
   }
 
   if (!task) return [];

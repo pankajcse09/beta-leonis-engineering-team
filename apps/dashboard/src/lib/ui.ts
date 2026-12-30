@@ -129,12 +129,17 @@ export const EVENT_LABELS: Record<string, string> = {
   guardrails_stopped: "Security gate stopped the task",
   guardrails_accepted: "Security finding accepted by you",
   observation_routed: "Finding routed to the responsible agent",
+  requirements_change_proposed: "Requirements changed, approval withdrawn",
+  requirements_change_approved: "New requirements version approved",
+  requirements_change_rejected: "Change rejected, approved version restored",
+  task_reopened: "Task runs again for the new requirements",
   task_sent_back: "Task sent back for changes",
 };
 
 export const CHAIN_LABELS: Record<string, string> = {
   requirements_in_progress: "Product Manager working",
   awaiting_requirements_approval: "Waiting for requirements approval",
+  requirements_change: "Requirements changed, approval needed",
   paused: "Paused",
   running: "Running automatically",
   manual_devops: "Waiting for manual DevOps tasks",
@@ -144,6 +149,7 @@ export const CHAIN_LABELS: Record<string, string> = {
 export const CHAIN_TONES: Record<string, string> = {
   requirements_in_progress: "queued",
   awaiting_requirements_approval: "awaiting-approval",
+  requirements_change: "awaiting-approval",
   paused: "failed",
   running: "running",
   manual_devops: "blocked",

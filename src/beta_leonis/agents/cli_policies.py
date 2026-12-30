@@ -454,6 +454,9 @@ and the deliverables they produced).
 - Do not push to Git, deploy, publish packages or call external services.
 - Do not read `.env` files, credentials or secret stores.
 - Do not start, plan or modify any other Beta Leonis task.
+- Do not change the approved requirements. If they are wrong or incomplete, add
+  `BETA-LEONIS-CHANGE-REQUEST: <what should change and why>` to your RESULT.md.
+  The human decides; do not build on the change before it is approved.
 - Report only to the Orchestrator, in your own RESULT.md. Do not write
   messages or files for other agents in `.beta-leonis/`.
 - Claude Code will ask for permission before sensitive actions; the human

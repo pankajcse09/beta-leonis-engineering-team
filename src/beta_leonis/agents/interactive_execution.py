@@ -44,11 +44,16 @@ from beta_leonis.memory.task_queue import TaskQueueStore
 from beta_leonis.orchestration.models import TaskStatus
 from beta_leonis.orchestration import workflow_policy as wf
 from beta_leonis.orchestration import routing
-from beta_leonis.orchestration.guardrails import BaselineStore, GuardrailError
+from beta_leonis.orchestration.guardrails import BaselineStore, Finding, GuardrailError
+from beta_leonis.orchestration.requirements_approval import (
+    describe_changes,
+    parse_change_request,
+    read_requirements,
+)
 
 
 APPROVED_DIR = (".beta-leonis", "approved")
-APPROVED_FILES = ("BUSINESS_PLAN.md", "SRS.md", "requirements.json", "business_plan.json")
+APPROVED_FILES = ("BUSINESS_PLAN.md", "SRS.md", "requirements.json", "business_plan.json", "CHANGES.md")
 
 
 def approved_inputs(workspace: Path) -> list[str]:
@@ -436,6 +441,9 @@ class InteractiveExecutionService:
 
             resume = False
 
+            # An approval only covers what was approved, also for work started by hand.
+            await self._require_valid_approval(plan, task, list(tasks_by_id.values()), workspace)
+
             if execution["status"] == "prepared":
                 evaluation = self._evaluate(task, plan, tasks_by_id)
                 if not evaluation["eligible"]:
@@ -608,13 +616,81 @@ class InteractiveExecutionService:
         if automatic:
             await self._resolve_automatic(terminal, execution, task, findings)
 
+    async def _changed_requirements(
+        self, plan: dict, tasks: list[dict], workspace: Path, task_id: str | None, request: str | None
+    ) -> str | None:
+        """Compare the project with the approved version. A difference withdraws the approval."""
+
+        approved = await self.task_queue.approved_requirements(plan["plan_id"])
+        if approved is None:
+            raise GuardrailError("There is no record of the approved requirements.")
+
+        current = await asyncio.to_thread(read_requirements, workspace, plan, tasks)
+        changed = [item["path"] for item in describe_changes(approved["files"], current)]
+        if not changed and not request:
+            return None
+
+        await self.task_queue.propose_requirements_change(plan["plan_id"], current, request, task_id)
+        shown = ", ".join(changed[:5]) + (f" and {len(changed) - 5} more" if len(changed) > 5 else "")
+        return " ".join(
+            part
+            for part in (
+                f"The approved requirements were changed: {shown}." if changed else "",
+                f"Asks to change the approved requirements: {request}" if request else "",
+            )
+            if part
+        )
+
+    def _needs_approval(self, plan: dict | None, task: dict, tasks: list[dict]) -> bool:
+        return (
+            wf.is_gated(plan)
+            and task["assigned_agent_id"] != wf.REQUIREMENTS_AGENT
+            and any(item["assigned_agent_id"] == wf.REQUIREMENTS_AGENT for item in tasks)
+        )
+
+    async def _require_valid_approval(self, plan: dict, task: dict, tasks: list[dict], workspace: Path) -> None:
+        if not self._needs_approval(plan, task, tasks):
+            return
+
+        state = wf.requirements_state(plan, wf.pm_counts_from_tasks(tasks))
+        if state == wf.REQ_CHANGE:
+            raise ExecutionError(409, wf.gate_reason(plan, task, state))
+        if state != wf.REQ_APPROVED:
+            return  # Held by the requirements gate itself.
+
+        try:
+            if await self.task_queue.approved_requirements(plan["plan_id"]) is None:
+                # Approved before approvals had versions: the current content becomes version 1.
+                current = await asyncio.to_thread(read_requirements, workspace, plan, tasks)
+                await self.task_queue.save_approved_requirements(plan["plan_id"], current, None)
+                return
+            changed = await self._changed_requirements(plan, tasks, workspace, None, None)
+        except GuardrailError as exc:
+            raise ExecutionError(409, str(exc)) from exc
+        if changed:
+            raise ExecutionError(409, f"{changed} Decide on the Orchestrator page first.")
+
     async def _run_guardrails(self, execution: dict, task: dict) -> list[dict]:
         """Check a finished task of a gated plan and record what was found."""
 
-        if not wf.is_gated(await self.task_queue.get_plan(task["plan_id"])):
+        plan = await self.task_queue.get_plan(task["plan_id"])
+        if not wf.is_gated(plan):
             return []
 
-        findings = [
+        approval = []
+        tasks = await self.task_queue.get_tasks(plan_id=task["plan_id"], limit=500)
+        if self._needs_approval(plan, task, tasks):
+            request = parse_change_request(self._read_result(execution))
+            try:
+                changed = await self._changed_requirements(
+                    plan, tasks, Path(execution["workspace"]), task["task_id"], request
+                )
+                if changed:
+                    approval = [Finding("approved_inputs", changed).public()]
+            except GuardrailError as exc:
+                approval = [Finding("check_failed", str(exc)).public()]
+
+        findings = approval + [
             finding.public()
             for finding in await asyncio.to_thread(
                 self.baselines.check,

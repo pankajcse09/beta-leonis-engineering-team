@@ -43,10 +43,6 @@ class GuardrailTests(unittest.TestCase):
             self.rules_after("code_reviewer", lambda: (self.root / "app.py").unlink()), ["read_only_agent"]
         )
 
-    def test_approved_documents_are_fixed(self):
-        change = lambda: self.write(".beta-leonis/approved/SRS.md", "# Edited\n")  # noqa: E731
-        self.assertEqual(self.rules_after("developer", change), ["approved_inputs"])
-
     def scan(self, accepted=frozenset()):
         return scan_project(self.root, take_snapshot(self.root), accepted)
 

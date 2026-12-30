@@ -37,6 +37,7 @@ from beta_leonis.memory.business_store import BusinessStore, StateConflict
 from beta_leonis.orchestration import business_models as bm
 from beta_leonis.orchestration import business_prompts as prompts
 from beta_leonis.orchestration import workflow_policy as wf
+from beta_leonis.orchestration.requirements_approval import record_approval
 from beta_leonis.orchestration.models import PlannedTask, RiskLevel, TaskPlan, TaskStatus
 
 
@@ -686,6 +687,11 @@ class BusinessWorkflowService:
             self._write(approved_dir, "SRS.md", bm.render_srs_markdown(
                 row["document"], title=business["title"], version=version,
                 business_plan_version=row["business_plan_version"], approved_at=approved_at))
+
+            # From here on the approval covers exactly these files.
+            await record_approval(
+                self.task_queue, await self.task_queue.get_plan(spec["plan_id"]), Path(workspace), comment
+            )
 
             stats = row["stats"]
             summary = (
