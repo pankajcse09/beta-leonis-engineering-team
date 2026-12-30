@@ -4,12 +4,12 @@ import type { PlanSummaryItem, Task } from "../api";
 
 import {
   Bot,
-  Cloud,
-  Code2,
-  FileText,
-  Network,
-  ShieldCheck,
-  TestTube2,
+  ClipboardList,
+  CodeXml,
+  Container,
+  DraftingCompass,
+  FlaskConical,
+  ScanSearch,
 } from "lucide-react";
 
 export const AGENT_NAMES: Record<string, string> = {
@@ -22,12 +22,12 @@ export const AGENT_NAMES: Record<string, string> = {
 };
 
 export const AGENT_ICONS: Record<string, typeof Bot> = {
-  product_manager: FileText,
-  solution_architect: Network,
-  developer: Code2,
-  code_reviewer: ShieldCheck,
-  qa_engineer: TestTube2,
-  devops_engineer: Cloud,
+  product_manager: ClipboardList,
+  solution_architect: DraftingCompass,
+  developer: CodeXml,
+  code_reviewer: ScanSearch,
+  qa_engineer: FlaskConical,
+  devops_engineer: Container,
 };
 
 export const RISK_LEVELS = ["low", "medium", "high", "critical"] as const;

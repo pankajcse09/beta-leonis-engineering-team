@@ -245,7 +245,7 @@ export interface TaskExecution {
   updated_at: string;
   started_at: string | null;
   finished_at: string | null;
-  mode?: "manual" | "auto" | null;
+  mode?: "manual" | "auto" | "headless" | null;
 }
 
 export interface PlanDetails {
@@ -420,12 +420,23 @@ export function getActivityEvents(limit = 100, afterEventId?: number) {
   );
 }
 
+/** A plan's audit events, oldest first. Used to replay a run. */
+export function getPlanEvents(planId: string) {
+  return request<{ count: number; items: ActivityEvent[] }>(
+    `/api/v1/orchestration/runs/${enc(planId)}/events?limit=500`,
+  );
+}
+
 // ------------------------------------------------------------------
 // Claude Code
 // ------------------------------------------------------------------
 
 export function getClaudeStatus() {
   return request<ClaudeStatus>("/api/v1/claude/status");
+}
+
+export function getTerminalSessions() {
+  return request<{ items: TerminalSession[] }>("/api/v1/terminal/sessions");
 }
 
 export function stopTerminalSession(sessionId: string) {
