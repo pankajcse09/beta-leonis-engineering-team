@@ -36,6 +36,7 @@ completed by hand.
 - [Project layout](#project-layout)
 - [Troubleshooting](#troubleshooting)
 - [Known limitations](#known-limitations)
+- [License](#license)
 
 ---
 
@@ -659,3 +660,7 @@ workspaces/       planning and project workspaces (git-ignored)
   the connection is established" warning.
 - The dashboard bundle is about 630 KB, which triggers a Vite chunk-size
   warning.
+
+## License
+
+Released under the [MIT License](LICENSE).
