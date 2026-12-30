@@ -1,0 +1,13 @@
+#!/bin/sh
+# Blocks pushes that would change main on the remote, whatever the local branch
+# is called. Install: see docs/RUNBOOK.md.
+
+# Git sends one line per ref: <local ref> <local id> <remote ref> <remote id>
+while read -r _ _ remote_ref _; do
+    if [ "$remote_ref" = "refs/heads/main" ]; then
+        echo "Push blocked: do not push directly to main." >&2
+        echo "Push a feature branch and open a pull request instead." >&2
+        exit 1
+    fi
+done
+exit 0

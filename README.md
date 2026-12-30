@@ -233,6 +233,9 @@ cd apps/dashboard && npm install && cd ../..
 
 # Local configuration
 cp .env.example .env    # then edit as needed; never commit .env
+
+# Git hooks: block commits on main and pushes to it (see docs/RUNBOOK.md)
+install -m 755 .githooks/* "$(git rev-parse --git-common-dir)/hooks/"
 ```
 
 ## Configuration
