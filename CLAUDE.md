@@ -1,9 +1,10 @@
 # Beta Leonis
 
-## Commits
+## Commits and pull requests
 
-Always write commit messages with the commit-message skill
-(.claude/skills/commit-message/SKILL.md).
+Before every commit, load the commit-message skill with the Skill tool and
+follow it, even if it was already used in this session. Use the same template
+for pull requests: the summary line is the title, the body is the description.
 
 ## Finishing a task
 
