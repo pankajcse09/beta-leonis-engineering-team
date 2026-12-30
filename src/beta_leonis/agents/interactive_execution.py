@@ -43,6 +43,8 @@ from beta_leonis.integrations.claude_cli import (
 from beta_leonis.memory.task_queue import TaskQueueStore
 from beta_leonis.orchestration.models import TaskStatus
 from beta_leonis.orchestration import workflow_policy as wf
+from beta_leonis.orchestration import routing
+from beta_leonis.orchestration.guardrails import BaselineStore, GuardrailError
 
 
 APPROVED_DIR = (".beta-leonis", "approved")
@@ -61,6 +63,9 @@ def approved_inputs(workspace: Path) -> list[str]:
 
 
 logger = logging.getLogger("beta_leonis.execution.interactive")
+
+# How often one task may be sent back before the human must step in by hand.
+MAX_REWORK_ROUNDS = 3
 
 TASK_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$")
 SENSITIVE_RISKS = {"high", "critical"}
@@ -98,6 +103,7 @@ class InteractiveExecutionService:
         self.terminals = terminals
         self.registry = registry or AgentRegistry()
         self.workspace_manager_factory = workspace_manager_factory
+        self.baselines = BaselineStore(task_queue.database_path.parent / "guardrails")
         self._lock = asyncio.Lock()
 
     # ---------------------------------------------------------
@@ -384,12 +390,7 @@ class InteractiveExecutionService:
                     dependencies=dependencies,
                     task_dir_relative=relative,
                     attempt=attempt,
-                    review_feedback=(
-                        plan.get("requirements_comment")
-                        if task["assigned_agent_id"] == wf.REQUIREMENTS_AGENT
-                        and plan.get("requirements_status") == "changes_requested"
-                        else None
-                    ),
+                    review_feedback=await self._feedback(task, plan),
                     approved_inputs=approved_inputs(workspace),
                 ),
                 encoding="utf-8",
@@ -458,6 +459,24 @@ class InteractiveExecutionService:
                     409,
                     f"Execution cannot be started from status {execution['status']}.",
                 )
+
+            if not resume and wf.is_gated(plan):
+                # What the project looked like before this agent touched it. If
+                # this fails, the check at the end reports the missing record.
+                try:
+                    refused = next(
+                        (
+                            event["details"].get("refused_execution_id")
+                            for event in reversed(await self.task_queue.open_feedback(task_id))
+                            if event["event_type"] == "task_sent_back"
+                        ),
+                        None,
+                    )
+                    await asyncio.to_thread(
+                        self.baselines.capture, execution["execution_id"], workspace, refused
+                    )
+                except (GuardrailError, OSError):
+                    logger.exception("Unable to record the guardrail baseline for %s", task_id)
 
             prompt = build_execution_prompt(relative, policy)
             args = policy.build_args(prompt, build_execution_system_append(policy))
@@ -581,35 +600,84 @@ class InteractiveExecutionService:
             },
         )
 
-        if automatic and task and task["status"] == TaskStatus.RUNNING.value:
-            await self._resolve_automatic(terminal, execution, task)
+        if not task or task["status"] != TaskStatus.RUNNING.value:
+            return
+
+        findings = await self._run_guardrails(execution, task)
+
+        if automatic:
+            await self._resolve_automatic(terminal, execution, task, findings)
+
+    async def _run_guardrails(self, execution: dict, task: dict) -> list[dict]:
+        """Check a finished task of a gated plan and record what was found."""
+
+        if not wf.is_gated(await self.task_queue.get_plan(task["plan_id"])):
+            return []
+
+        findings = [
+            finding.public()
+            for finding in await asyncio.to_thread(
+                self.baselines.check,
+                execution["execution_id"],
+                task["assigned_agent_id"],
+                task["task_id"],
+                Path(execution["workspace"]),
+                await self.task_queue.accepted_findings(task["plan_id"]),
+            )
+        ]
+        await self.task_queue.add_event(
+            task["plan_id"],
+            "guardrails_stopped" if findings else "guardrails_passed",
+            task_id=task["task_id"],
+            actor="beta-leonis-guardrails",
+            details={"execution_id": execution["execution_id"], "findings": findings},
+        )
+        return findings
+
+    async def guardrail_findings(self, execution: dict) -> list[dict] | None:
+        """Findings of the latest check of this execution, None if it was never checked."""
+
+        events = [
+            await self.task_queue.latest_event(kind, execution["task_id"])
+            for kind in ("guardrails_stopped", "guardrails_passed")
+        ]
+        latest = max(filter(None, events), key=lambda event: event["event_id"], default=None)
+        if latest is None or latest["details"].get("execution_id") != execution["execution_id"]:
+            return None
+        return latest["details"]["findings"]
+
+    async def _feedback(self, task: dict, plan: dict) -> str | None:
+        """What the human or the Orchestrator asked to change, for the task's instructions."""
+
+        events = await self.task_queue.open_feedback(task["task_id"])
+        if events:
+            return "\n".join(event["details"]["feedback"] for event in events)
+
+        if (
+            task["assigned_agent_id"] == wf.REQUIREMENTS_AGENT
+            and plan.get("requirements_status") == "changes_requested"
+        ):
+            return plan.get("requirements_comment")
+
+        return None
 
     def _read_result(self, execution: dict) -> str | None:
         preview = self._result_preview(execution)
         return preview["content"] if preview["exists"] else None
 
-    async def _resolve_automatic(self, terminal: TerminalSession, execution: dict, task: dict):
+    async def _resolve_automatic(
+        self, terminal: TerminalSession, execution: dict, task: dict, findings: list[dict]
+    ):
         """Complete a finished automatic task, or pause the chain."""
 
         content = self._read_result(execution)
         status, note = wf.parse_result_status(content)
         clean_exit = terminal.auto_finish or (terminal.exit_code == 0 and not terminal.stop_requested)
 
-        risk_stop = wf.risk_stop_reason(task, content) if status == "COMPLETE" and clean_exit else None
-
-        if risk_stop:
-            # The task stays open, so dependants remain blocked until the
-            # human accepts the result or sends it back.
-            reason = risk_stop
-        elif status == "COMPLETE" and clean_exit:
-            summary = (content or "").strip()
-            if len(summary) > 7900:
-                summary = summary[:7900] + "\n…(truncated; full text in RESULT.md)"
-            try:
-                await self.submit(task["task_id"], summary, actor="beta-leonis-auto")
+        if status == "COMPLETE" and clean_exit:
+            reason = await self._route_result(execution, task, content, findings)
+            if reason is None:
                 return
-            except ExecutionError as exc:
-                reason = f"Automatic completion of {task['task_id']} failed: {exc.detail}"
         elif terminal.stop_requested and not terminal.auto_finish:
             reason = f"You stopped {task['task_id']} during automatic execution. Review it, then resume the chain."
         elif status in {"BLOCKED", "FAILED"}:
@@ -622,10 +690,66 @@ class InteractiveExecutionService:
                 f"(exit code {terminal.exit_code})."
             )
 
+        if findings and not (status == "COMPLETE" and clean_exit):
+            # Named first: these do not depend on what the agent reported.
+            stopped = " ".join(item["message"] for item in findings)
+            reason = f"Guardrails stopped {task['task_id']}. {stopped} {reason}".strip()
+
         try:
             await self.task_queue.set_auto_pause(task["plan_id"], reason, actor="beta-leonis-auto")
         except (LookupError, PermissionError):
             logger.exception("Unable to pause automatic chain for %s", task["plan_id"])
+
+    async def _route_result(
+        self, execution: dict, task: dict, content: str | None, findings: list[dict]
+    ) -> str | None:
+        """Advance or send back a finished result. Returns why the human must decide, if so."""
+
+        actor = "beta-leonis-orchestrator"
+        task_id = task["task_id"]
+        siblings = await self.task_queue.get_tasks(plan_id=task["plan_id"], limit=500)
+
+        sent = set()
+        for sibling in siblings:
+            latest = await self.task_queue.latest_event("task_sent_back", sibling["task_id"])
+            sent.update(latest["details"].get("keys", []) if latest else [])
+
+        decision = routing.route(task, siblings, content, findings, sent)
+        if decision.action == routing.HUMAN:
+            return decision.reason
+
+        # Other agents get their own part before they run (again).
+        for other_id, lines in decision.notes.items():
+            if other_id != decision.target_task_id:
+                await self.task_queue.add_event(
+                    task["plan_id"],
+                    "observation_routed",
+                    task_id=other_id,
+                    actor=actor,
+                    details={"feedback": "\n".join(lines)[:6000], "from_task": task_id},
+                )
+
+        try:
+            if decision.action == routing.REWORK:
+                await self.send_back(
+                    task_id,
+                    decision.target_task_id,
+                    "\n".join(decision.notes[decision.target_task_id]),
+                    MAX_REWORK_ROUNDS,
+                    actor=actor,
+                    keys=decision.keys,
+                    keep_pause=True,
+                )
+            else:
+                summary = (content or "").strip()
+                if len(summary) > 7900:
+                    summary = summary[:7900] + "\n…(truncated; full text in RESULT.md)"
+                await self.submit(task_id, summary, actor="beta-leonis-auto")
+        except ExecutionError as exc:
+            open_items = "; ".join(line for lines in decision.notes.values() for line in lines)
+            return f"{task_id} needs you: {exc.detail}" + (f" Open: {open_items}" if open_items else "")
+
+        return None
 
     # ---------------------------------------------------------
     # Human decisions
@@ -763,6 +887,27 @@ class InteractiveExecutionService:
                 )
 
             return {"task": updated}
+
+    async def send_back(
+        self, held_task_id: str, target_task_id: str, feedback: str, max_rounds: int, **details
+    ) -> dict:
+        """Refuse a result and reopen the task that has to change."""
+
+        validate_task_id(held_task_id)
+        validate_task_id(target_task_id)
+        await self._guard_managed(target_task_id)
+
+        async with self._lock:
+            if self.terminals.active_for("execution", held_task_id) is not None:
+                raise ExecutionError(409, "Claude Code is still running. Stop the session first.")
+            try:
+                return await self.task_queue.send_back(
+                    held_task_id, target_task_id, feedback, max_rounds, **details
+                )
+            except LookupError as exc:
+                raise ExecutionError(404, str(exc)) from exc
+            except ValueError as exc:
+                raise ExecutionError(409, str(exc)) from exc
 
     async def retry(self, task_id: str) -> dict:
         validate_task_id(task_id)

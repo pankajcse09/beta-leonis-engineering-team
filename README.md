@@ -143,16 +143,47 @@ flow:
   review in the Execution Queue (submit, fail and retry, or cancel). Then
   click **Resume** on the chain banner. You can also **Pause** the chain at any
   time; a running task is allowed to finish.
-- **A risky review stops the chain.** The Code Reviewer also writes
-  `BETA-LEONIS-RISK: NONE`, `LOW`, `MEDIUM`, `HIGH: <reason>` or
-  `CRITICAL: <reason>` above its status line. `HIGH`, `CRITICAL` or a missing
-  line pauses the chain even when the review is COMPLETE, so QA does not start.
-  To accept the risk, submit the review and click **Resume**. Otherwise fix the
-  code, mark the review failed, retry it, then resume.
+- **COMPLETE is not enough.** The Orchestrator checks every result before the
+  next agent starts. See [Orchestrator](#orchestrator).
 - High-risk tasks inside the chain are acknowledged by your requirements
   approval. DevOps tasks are never started automatically.
 - Set `DEFAULT_WORKFLOW_MODE=manual` to import new plans with the fully manual
   flow.
+
+## Orchestrator
+
+The **Orchestrator** page coordinates all six agents of a gated plan. It is
+ordinary code, not another AI model, so the same result always gets the same
+decision.
+
+- **Hub and spoke.** Agents report only to the Orchestrator, in their own
+  `RESULT.md`. It passes on what each agent needs in that agent's `TASK.md`.
+- **Root-cause routing.** The Code Reviewer and QA write one line per problem:
+  `BETA-LEONIS-FINDING: <cause> <level>: <text>`.
+
+| Cause | Goes to |
+| --- | --- |
+| `DESIGN` | Solution Architect |
+| `CODE`, `SECURITY` | Software Developer |
+| `TEST` | QA Engineer |
+
+  `MEDIUM` and `HIGH` findings go back automatically, and every task that builds
+  on the changed work runs again. With several causes, the earliest agent goes
+  first and each agent gets its own points. `LOW` findings do not hold the work.
+- **Security gate.** After every task, code checks the project for secrets,
+  OWASP code patterns, changes to approved documents, changes by the read-only
+  reviewer, delivery files changed by anyone but DevOps, writing into another
+  agent's reports, links out of the project, and mass deletion. The Code
+  Reviewer must also report all ten OWASP Top 10:2025 categories.
+- **You decide** when a finding is `CRITICAL`, the gate finds a secret or a scope
+  violation, a report is incomplete or unclear, the same security problem is
+  still there after rework, or a task was already sent back 3 times. You also
+  approve the plan and the requirements, and start the Product Manager and
+  DevOps. **Accept result** needs a confirmation when something is open;
+  **Send back** needs a comment. Every decision is in the activity log.
+
+`GET /api/v1/orchestrator` returns the next step of every plan, and
+`POST /api/v1/orchestrator/plans/{plan_id}/decisions` records a decision.
 
 ## Requirements
 
@@ -662,8 +693,13 @@ workspaces/       planning and project workspaces (git-ignored)
 - Automatic completion relies on the agent writing the
   `BETA-LEONIS-STATUS: COMPLETE` line honestly. Review the results of the
   automatic chain, at the latest before running the DevOps tasks.
-- The risk stop relies on the Code Reviewer rating its findings honestly. It
-  catches risks the reviewer reports, not risks the reviewer misses.
+- Root-cause routing relies on the Code Reviewer and QA naming the right cause.
+  The security gate does not rely on any agent, but its OWASP rules are a small
+  set of code patterns, not a full security scanner.
+- The scope rules look at the project folder only. They do not see what an agent
+  did elsewhere on your computer; Claude Code's permission prompts cover that.
+- Results you submit in the Execution Queue are your own decision and skip the
+  Orchestrator's confirmation step.
 - In development, React StrictMode can log a harmless "WebSocket closed before
   the connection is established" warning.
 - The dashboard bundle is about 630 KB, which triggers a Vite chunk-size

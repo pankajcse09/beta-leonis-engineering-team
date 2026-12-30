@@ -45,9 +45,11 @@ from beta_leonis.integrations.llm import (
 from beta_leonis.memory.store import ConversationStore
 from beta_leonis.memory.task_queue import TaskQueueStore
 from beta_leonis.orchestration.runtime import open_orchestrator
+from beta_leonis.orchestration.orchestrator import Orchestrator
 from beta_leonis.orchestration.planner import TaskPlanner
 from beta_leonis.api.orchestration_routes import router as orchestration_router
 from beta_leonis.api.business_routes import router as business_router
+from beta_leonis.api.orchestrator_routes import router as orchestrator_router
 from beta_leonis.integrations.claude_headless import HeadlessClaudeRunner
 from beta_leonis.memory.business_store import BusinessStore
 from beta_leonis.config.legacy_layout import migrate_legacy_layout
@@ -131,6 +133,15 @@ async def lifespan(app: FastAPI):
         poll_seconds=max(0.5, settings.auto_chain_poll_seconds),
     )
 
+    # Coordinates all six agents and collects the human decisions.
+    # (app.state.orchestrator is the LangGraph plan-approval graph.)
+    app.state.team_orchestrator = Orchestrator(
+        task_queue=app.state.task_queue,
+        execution=app.state.interactive_execution,
+        auto_chain=app.state.auto_chain,
+        terminals=app.state.terminal_manager,
+    )
+
     app.state.decision_lock = asyncio.Lock()
 
     app.state.execution_manager = ExecutionManager(
@@ -188,6 +199,7 @@ app = FastAPI(
 
 app.include_router(orchestration_router)
 app.include_router(business_router)
+app.include_router(orchestrator_router)
 
 @app.get("/")
 async def root():

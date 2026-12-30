@@ -19,10 +19,25 @@ def write_result(task_id, mode):
         if mode.startswith("complete")
         else "BETA-LEONIS-STATUS: BLOCKED: missing database credentials"
     )
+    folder = os.path.dirname(path)
+    first = not glob.glob(os.path.join(folder, "RESULT-attempt-*"))
+    # Reported on the first attempt only, as if the rework fixed it.
+    finding = {
+        "complete-code-finding": "CODE HIGH: total is wrong in app.py",
+        "complete-design-finding": "DESIGN MEDIUM: orders need their own table",
+    }.get(mode) if first and task_id.endswith("-review") else None
+    owasp = "".join("BETA-LEONIS-OWASP: A%02d PASS\n" % number for number in range(1, 11))
     risk = {
+        "complete-secret": "BETA-LEONIS-RISK: LOW\n",
+        "complete-owasp": "BETA-LEONIS-RISK: LOW\n",
+        "complete-code-finding": "BETA-LEONIS-RISK: %s\n" % ("HIGH" if first else "LOW"),
+        "complete-design-finding": "BETA-LEONIS-RISK: MEDIUM\n",
         "complete": "BETA-LEONIS-RISK: LOW\n",
+        "complete-edits": "BETA-LEONIS-RISK: LOW\n",
         "complete-high-risk": "BETA-LEONIS-RISK: HIGH: SQL injection in the search endpoint\n",
-    }.get(mode, "")
+    }.get(mode, "") + owasp
+    if finding:
+        risk = "BETA-LEONIS-FINDING: %s\n" % finding + risk
     with open(path, "w", encoding="utf-8") as handle:
         handle.write("# Result for %s\n\nDid the work.\n\n%s%s\n" % (task_id, risk, status))
 
@@ -197,7 +212,16 @@ def main(argv):
         with open(".fake-auto", encoding="utf-8") as handle:
             mode = handle.read().strip().lower()
         match = re.search(r"\.beta-leonis/tasks/([A-Za-z0-9_-]+)/", " ".join(argv))
-        if match and mode in {"complete", "complete-high-risk", "complete-no-risk", "blocked"}:
+        if match and mode in {"complete", "complete-high-risk", "complete-no-risk", "complete-edits", "complete-secret", "complete-code-finding", "complete-design-finding", "complete-owasp", "blocked"}:
+            if mode == "complete-edits":
+                with open("app.py", "a", encoding="utf-8") as handle:
+                    handle.write("# edited by %s\n" % match.group(1))
+            if mode == "complete-secret":
+                with open("settings.py", "w", encoding="utf-8") as handle:
+                    handle.write("KEY = '%s'\n" % ("AK" + "IA" + "ABCDEFGHIJKLMNOP"))
+            if mode == "complete-owasp" and match.group(1).endswith("-impl"):
+                with open("db.py", "w", encoding="utf-8") as handle:
+                    handle.write("db.execute(f\"SELECT * FROM t WHERE id={x}\")\n")
             write_result(match.group(1), mode)
             print("AUTO RESULT WRITTEN %s" % mode, flush=True)
 

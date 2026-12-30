@@ -17,6 +17,7 @@ from pathlib import Path
 
 from beta_leonis.agents.workspace_manager import PROJECT_ROOT
 from beta_leonis.orchestration.workflow_policy import RISK_AGENTS
+from beta_leonis.orchestration.routing import OWASP, REPORTING_AGENTS
 
 
 # External side effects are never performed by Beta Leonis agents.
@@ -340,8 +341,10 @@ def render_task_instructions(
 
     feedback_section = (
         "\n## Reviewer feedback to address\n\n"
-        "The human reviewer requested changes to the previous result:\n\n"
-        f"> {review_feedback.strip()}\n"
+        "The Orchestrator routed this feedback from the human reviewer, a later agent or\n"
+        "the security gate to you. Resolve every point:\n\n"
+        + "\n".join(f"> {line}" for line in review_feedback.strip().splitlines())
+        + "\n"
         if review_feedback and review_feedback.strip()
         else ""
     )
@@ -367,12 +370,37 @@ Directly above the status line, rate the most serious open finding with one line
   when a human must look first. Use this for security holes, data loss, broken
   access control, or a required change that must be made before release.
 
-HIGH, CRITICAL or a missing line stops the automatic chain. Rate the risk
-honestly; finishing your review is COMPLETE even when the risk is HIGH.
+CRITICAL, a missing line, or HIGH without a matching finding stops the
+automatic chain. Rate the risk honestly; finishing your review is COMPLETE even when the risk is HIGH.
 """
         if policy.key in RISK_AGENTS
         else ""
     )
+
+    if policy.key in RISK_AGENTS:
+        checks = "\n".join(f"  - {category} {name}" for category, name in OWASP.items())
+        risk_section = f"""
+Check the code against every OWASP Top 10:2025 category and write one line for
+each of the ten, `BETA-LEONIS-OWASP: A01 PASS`, `FAIL` or `N/A`:
+
+{checks}
+{risk_section}"""
+
+    if policy.key in REPORTING_AGENTS:
+        risk_section = f"""
+Above the status line, write one line for every open problem:
+
+`BETA-LEONIS-FINDING: <cause> <level>: <what is wrong, where, and what to change>`
+
+- Cause: `DESIGN` (wrong architecture, data model or API contract), `CODE`
+  (a bug), `SECURITY` (insecure code) or `TEST` (missing or wrong test).
+  Name the root cause, not the place where you noticed it.
+- Level: `LOW`, `MEDIUM`, `HIGH` or `CRITICAL`.
+
+The Orchestrator sends `MEDIUM` and `HIGH` findings to the responsible agent
+and `CRITICAL` ones to the human. Finishing your check is COMPLETE even when
+you found problems.
+{risk_section}"""
 
     def bullet(items):
         return "\n".join(f"- {item}" for item in items) or "- (none)"
@@ -426,6 +454,8 @@ and the deliverables they produced).
 - Do not push to Git, deploy, publish packages or call external services.
 - Do not read `.env` files, credentials or secret stores.
 - Do not start, plan or modify any other Beta Leonis task.
+- Report only to the Orchestrator, in your own RESULT.md. Do not write
+  messages or files for other agents in `.beta-leonis/`.
 - Claude Code will ask for permission before sensitive actions; the human
   operator decides. Do not try to work around a denied permission.
 

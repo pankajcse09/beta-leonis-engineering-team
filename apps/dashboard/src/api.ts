@@ -970,3 +970,57 @@ export function acceptScopeChange(id: string) {
 export function dismissScopeChange(id: string) {
   return post<RequirementsDetail>(`${BUSINESS}/requirements/${enc(id)}/scope-change/dismiss`);
 }
+
+// ------------------------------------------------------------------
+// Orchestrator
+// ------------------------------------------------------------------
+
+export type OrchestratorAction = "start" | "accept" | "send_back" | "pause" | "resume";
+
+export interface OrchestratorStep {
+  owner: "human" | "agent" | "done";
+  kind: string;
+  message: string;
+  task_id: string | null;
+  title: string | null;
+  agent_id: string | null;
+  actions: OrchestratorAction[];
+  send_back_targets?: Array<{ task_id: string; title: string }>;
+  findings: Array<{ rule: string; message: string }>;
+  observations: Array<{ kind: string; level: string; text: string; agent_id: string }>;
+  risk: string | null;
+  risk_note: string;
+  needs_acknowledgement: boolean;
+}
+
+export interface OrchestratorItem {
+  plan_id: string;
+  project_name: string | null;
+  objective: string;
+  step: OrchestratorStep;
+  tasks: Array<Pick<Task, "task_id" | "title" | "assigned_agent_id" | "status" | "attempt_count">>;
+  can_pause: boolean;
+}
+
+export interface OrchestratorOverview {
+  waiting_for_you: number;
+  items: OrchestratorItem[];
+  guardrails: Array<{ rule: string; title: string; description: string }>;
+  max_rework_rounds: number;
+}
+
+export interface OrchestratorDecision {
+  action: OrchestratorAction;
+  task_id?: string | null;
+  comment?: string;
+  target_task_id?: string;
+  acknowledge?: boolean;
+}
+
+export function getOrchestrator() {
+  return request<OrchestratorOverview>("/api/v1/orchestrator");
+}
+
+export function decideOrchestrator(planId: string, decision: OrchestratorDecision) {
+  return post<OrchestratorItem>(`/api/v1/orchestrator/plans/${enc(planId)}/decisions`, decision);
+}

@@ -1856,6 +1856,182 @@ class TaskQueueStore:
 
         return await self.get_plan(plan_id)
 
+    async def latest_event(self, event_type: str, task_id: str) -> dict | None:
+        async with aiosqlite.connect(self.database_path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute(
+                "SELECT * FROM task_events WHERE event_type = ? AND task_id = ? ORDER BY event_id DESC LIMIT 1",
+                (event_type, task_id),
+            )
+            row = await cursor.fetchone()
+
+        return {**dict(row), "details": json.loads(row["details"])} if row else None
+
+    async def open_feedback(self, task_id: str) -> list[dict]:
+        """Feedback routed to a task since it was last completed, oldest first."""
+
+        async with aiosqlite.connect(self.database_path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute(
+                """
+                SELECT * FROM task_events
+                WHERE task_id = ? AND event_type IN ('task_sent_back', 'observation_routed')
+                  AND event_id > COALESCE(
+                      (SELECT MAX(event_id) FROM task_events
+                       WHERE task_id = ? AND event_type = 'task_completed'), 0)
+                ORDER BY event_id
+                """,
+                (task_id, task_id),
+            )
+            rows = await cursor.fetchall()
+
+        return [{**dict(row), "details": json.loads(row["details"])} for row in rows]
+
+    async def accepted_findings(self, plan_id: str) -> set[str]:
+        """Security findings the human accepted for this plan."""
+
+        async with aiosqlite.connect(self.database_path) as db:
+            cursor = await db.execute(
+                "SELECT details FROM task_events WHERE plan_id = ? AND event_type = 'guardrails_accepted'",
+                (plan_id,),
+            )
+            return {key for (details,) in await cursor.fetchall() for key in json.loads(details)["keys"]}
+
+    async def send_back(
+        self,
+        held_task_id: str,
+        target_task_id: str,
+        feedback: str,
+        max_rounds: int,
+        actor: str = "owner",
+        keys: list[str] | None = None,
+        refused_execution_id: str | None = None,
+        keep_pause: bool = False,
+    ):
+        """Reopen ``target`` with feedback and hold everything that builds on it.
+
+        ``held`` is the running or failed task whose result was refused. It is
+        either the target itself or one of the tasks that depend on it.
+        """
+
+        now = self._now()
+
+        async with aiosqlite.connect(self.database_path) as db:
+            db.row_factory = aiosqlite.Row
+            await db.execute("PRAGMA foreign_keys=ON")
+            await db.execute("BEGIN IMMEDIATE")
+
+            try:
+                cursor = await db.execute("SELECT plan_id FROM tasks WHERE task_id = ?", (held_task_id,))
+                row = await cursor.fetchone()
+                if row is None:
+                    raise LookupError("Task not found")
+                plan_id = row["plan_id"]
+
+                cursor = await db.execute("SELECT * FROM tasks WHERE plan_id = ?", (plan_id,))
+                tasks = {task["task_id"]: task for task in map(self._decode_task, await cursor.fetchall())}
+
+                if target_task_id not in tasks:
+                    raise LookupError("Task not found")
+
+                # Everything that directly or indirectly depends on the target.
+                dependants: set[str] = set()
+                grew = True
+                while grew:
+                    grew = False
+                    for task_id, task in tasks.items():
+                        if task_id not in dependants and any(
+                            dep == target_task_id or dep in dependants for dep in task["depends_on"]
+                        ):
+                            dependants.add(task_id)
+                            grew = True
+
+                if held_task_id != target_task_id and held_task_id not in dependants:
+                    raise ValueError("The held task does not depend on the task it is sent back to")
+                if tasks[held_task_id]["status"] not in {TaskStatus.RUNNING.value, TaskStatus.FAILED.value}:
+                    raise ValueError("Only a running or failed task can be sent back")
+                if any(
+                    task["status"] == TaskStatus.RUNNING.value and task_id != held_task_id
+                    for task_id, task in tasks.items()
+                ):
+                    raise ValueError("Another task of this plan is still running")
+
+                cursor = await db.execute(
+                    "SELECT COUNT(*) AS n FROM task_events WHERE event_type = 'task_sent_back' AND task_id = ?",
+                    (target_task_id,),
+                )
+                rounds = (await cursor.fetchone())["n"]
+                if rounds >= max_rounds:
+                    raise ValueError(
+                        f"This task was already sent back {rounds} times, which is the limit. "
+                        "Fix the workspace yourself, then accept the result, or cancel the task."
+                    )
+
+                for task_id in (target_task_id, *sorted(dependants)):
+                    task = tasks[task_id]
+                    if task["status"] == TaskStatus.CANCELLED.value:
+                        continue
+                    status = TaskStatus.QUEUED.value if task_id == target_task_id else TaskStatus.BLOCKED.value
+                    # Rework the human asked for must not run into the attempt
+                    # limit, which only guards against repeated failures.
+                    await db.execute(
+                        """
+                        UPDATE tasks
+                        SET status = ?, completed_at = NULL, updated_at = ?,
+                            max_attempts = MAX(max_attempts, attempt_count + 1)
+                        WHERE task_id = ?
+                        """,
+                        (status, now, task_id),
+                    )
+                    await db.execute(
+                        """
+                        UPDATE task_executions
+                        SET status = 'cancelled', error = ?, updated_at = ?,
+                            finished_at = COALESCE(finished_at, ?)
+                        WHERE task_id = ? AND status IN ('prepared', 'running', 'awaiting_review')
+                        """,
+                        (f"Sent back: {feedback}"[:1000], now, now, task_id),
+                    )
+                    if task_id != target_task_id and task["status"] == status:
+                        continue
+                    await self._add_event(
+                        db,
+                        plan_id,
+                        "task_sent_back" if task_id == target_task_id else "dependency_reopened",
+                        task_id=task_id,
+                        from_status=task["status"],
+                        to_status=status,
+                        actor=actor,
+                        details=(
+                            {
+                                "feedback": feedback[:6000],
+                                "from_task": held_task_id,
+                                "round": rounds + 1,
+                                "keys": keys or [],
+                                "refused_execution_id": refused_execution_id,
+                            }
+                            if task_id == target_task_id
+                            else {}
+                        ),
+                    )
+
+                await db.execute(
+                    """
+                    UPDATE plans
+                    SET auto_paused_reason = CASE WHEN ? THEN auto_paused_reason END,
+                        execution_status = 'running', updated_at = ?
+                    WHERE plan_id = ?
+                    """,
+                    (keep_pause, now, plan_id),
+                )
+                await db.commit()
+
+            except Exception:
+                await db.rollback()
+                raise
+
+        return await self.get_task(target_task_id)
+
     async def set_auto_pause(self, plan_id: str, reason: str | None, actor: str = "beta-leonis"):
         """Pause (reason) or resume (None) the automatic chain of a plan."""
 

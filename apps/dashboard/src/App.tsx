@@ -14,6 +14,7 @@ import {
   Gavel,
   Hourglass,
   Monitor,
+  Network,
   Moon,
   LayoutDashboard,
   ListTodo,
@@ -35,6 +36,7 @@ import {
   getClaudeStatus,
   getHealth,
   getMonitor,
+  getOrchestrator,
   getPlans,
   getTasks,
   type ActivityEvent,
@@ -53,6 +55,7 @@ import { ApprovalCenter } from "./pages/ApprovalCenter";
 import { BusinessPlanning } from "./pages/BusinessPlanning";
 import { RequirementsReview } from "./pages/RequirementsReview";
 import { ExecutionQueue } from "./pages/ExecutionQueue";
+import { Orchestrator } from "./pages/Orchestrator";
 import { PlanBuilder } from "./pages/PlanBuilder";
 import { Plans } from "./pages/Plans";
 import { Tasks } from "./pages/Tasks";
@@ -61,6 +64,7 @@ import "./App.css";
 
 type Page =
   | "overview"
+  | "orchestrator"
   | "workflow"
   | "business"
   | "requirements"
@@ -74,6 +78,7 @@ type Page =
 
 const PAGES: Array<{ key: Page; label: string; title: string; icon: typeof Bot }> = [
   { key: "overview", label: "Overview", title: "Factory Overview", icon: LayoutDashboard },
+  { key: "orchestrator", label: "Orchestrator", title: "Orchestrator", icon: Network },
   { key: "workflow", label: "Agent Workflow", title: "Agent Workflow", icon: Waypoints },
   { key: "business", label: "Business Planning", title: "Business Planning", icon: Briefcase },
   { key: "requirements", label: "Requirements Review", title: "Requirements Review Center", icon: ClipboardCheck },
@@ -104,6 +109,7 @@ function Dashboard() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [plans, setPlans] = useState<PlanSummaryItem[]>([]);
   const [businessPlans, setBusinessPlans] = useState<BusinessPlanListItem[]>([]);
+  const [waitingForYou, setWaitingForYou] = useState(0);
   const [businessPlanId, setBusinessPlanId] = useState<string | null>(null);
   const [requirementsId, setRequirementsId] = useState<string | null>(null);
   const [events, setEvents] = useState<ActivityEvent[]>([]);
@@ -151,6 +157,9 @@ function Dashboard() {
       getBusinessPlans()
         .then((response) => setBusinessPlans(response.items))
         .catch(() => setBusinessPlans([]));
+      getOrchestrator()
+        .then((response) => setWaitingForYou(response.waiting_for_you))
+        .catch(() => setWaitingForYou(0));
       setError("");
       setLastUpdated(new Date().toLocaleTimeString());
       setRefreshKey((value) => value + 1);
@@ -228,6 +237,7 @@ function Dashboard() {
   ).length;
 
   const navCount: Partial<Record<Page, number>> = {
+    orchestrator: waitingForYou,
     business: businessAwaiting,
     requirements: requirementsAwaiting,
     agents: agents.length || 6,
@@ -479,6 +489,19 @@ function Dashboard() {
                   <ActivityFeed events={events} error={activityError} />
                 </section>
               </>
+            )}
+
+            {page === "orchestrator" && (
+              <Orchestrator
+                refreshKey={refreshKey}
+                onDataChanged={dataChanged}
+                onOpenApproval={(planId) => {
+                  setApprovalPlanId(planId);
+                  setPage("approvals");
+                }}
+                onOpenRequirements={() => setPage("requirements")}
+                onOpenQueue={() => setPage("queue")}
+              />
             )}
 
             {page === "workflow" && (
