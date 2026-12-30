@@ -1,0 +1,11 @@
+#!/bin/sh
+# Blocks commits made directly on main. Install: see docs/RUNBOOK.md.
+
+branch=$(git symbolic-ref --quiet --short HEAD) || exit 0  # detached HEAD, e.g. a rebase
+
+if [ "$branch" = "main" ]; then
+    echo "Commit blocked: do not commit directly to main." >&2
+    echo "Your staged changes are kept. Move them to a feature branch:" >&2
+    echo "  git switch -c feature/DD-MMM-YYYY-SHORT-NAME" >&2
+    exit 1
+fi

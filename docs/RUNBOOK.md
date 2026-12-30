@@ -13,9 +13,21 @@ subscription.
 uv sync
 (cd apps/dashboard && npm install)
 cp .env.example .env    # never commit .env
+install -m 755 .githooks/* "$(git rev-parse --git-common-dir)/hooks/"    # Git hooks
 ```
 
 See [KNOWN-GAPS](KNOWN-GAPS.md) for the `.env.example` entries that have no effect.
+
+### Git hooks
+
+The hooks block commits made on local `main` and any push that updates `main` on
+the remote. Work on a feature branch and open a pull request; merging it on
+GitHub is not affected.
+
+- Install them once per clone, and again whenever a file in `.githooks/` changes.
+- A local `git merge` or `git cherry-pick` on `main` is not caught, but pushing
+  the result is.
+- `--no-verify` skips them, so they prevent mistakes; they do not enforce a rule.
 
 ## Run
 

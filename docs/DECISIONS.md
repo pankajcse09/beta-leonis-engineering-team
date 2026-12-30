@@ -6,6 +6,7 @@ come from code comments, commit messages and the README.
 
 | Date | Choice | Reason |
 | --- | --- | --- |
+| 2026-12-31 | Git hooks block commits on local `main` and pushes to it. They are copied into each clone, not linked with `core.hooksPath` | Changes reach `main` through a pull request. Copies work on every branch, including older ones without `.githooks/` |
 | 2026-12-30 | A requirements approval covers one exact version, stored in the task database | A later edit must not slip through under an old approval |
 | 2026-12-30 | The Orchestrator is ordinary code, not an AI model | The same result always gets the same decision |
 | 2026-12-30 | Agents report only to the Orchestrator, which routes each finding by root cause | The agent responsible for the cause fixes it |
