@@ -3,8 +3,11 @@
 ## Commits and pull requests
 
 Before every commit, load the commit-message skill with the Skill tool and
-follow it, even if it was already used in this session. Use the same template
-for pull requests: the summary line is the title, the body is the description.
+follow it, even if it was already used in this session.
+
+For pull requests, write the title like a commit summary line and fill in
+.github/pull_request_template.md for the description. Keep every heading, and
+tick a box only if it is true.
 
 ## Finishing a task
 
