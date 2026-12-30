@@ -7,6 +7,8 @@ a claim. The gate does not depend on the agent being honest:
 * secret and OWASP rules scan the whole project every time, so a problem that
   was sent back but not fixed is found again.
 
+Changes to the approved requirements are found by ``requirements_approval``.
+
 A finding never fixes or reverts anything; it stops the work. The OWASP rules
 are a small set of code patterns. They complement the Code Reviewer's OWASP
 Top 10 checklist and are not a full security scanner.
@@ -35,7 +37,7 @@ RULES = (
     {
         "rule": "approved_inputs",
         "title": "Approved documents stay fixed",
-        "description": "Stops if any agent changed the approved business plan or requirements.",
+        "description": "Cancels your approval if the approved requirements change, until you approve the new version.",
     },
     {
         "rule": "secrets",
@@ -71,7 +73,6 @@ RULES = (
 
 READ_ONLY_AGENTS = {"code_reviewer"}
 DELIVERY_AGENT = "devops_engineer"
-APPROVED_PREFIX = ".beta-leonis/approved/"
 
 # Not project content: tool caches, dependencies, build output, task reports.
 SKIP_DIRS = {
@@ -239,10 +240,6 @@ def check_scope(
     deleted = sorted(set(before) - set(after))
     touched = sorted({*changed, *deleted})
     findings: list[Finding] = []
-
-    approved = [path for path in touched if path.startswith(APPROVED_PREFIX)]
-    if approved:
-        findings.append(Finding("approved_inputs", f"Changed approved documents: {_listed(approved)}."))
 
     # TASK.md files are written by the Orchestrator while other tasks may run.
     foreign = [

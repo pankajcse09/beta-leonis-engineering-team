@@ -268,6 +268,32 @@ class BusinessWorkflowTests(ApiHelpers, unittest.TestCase):
         self.assertEqual(len(self.client.get(f"/api/v1/tasks/{pm['task_id']}/executions").json()["executions"]), 1)
         self.post(f"/requirements/{requirements_id}/approve", {"version": 2}, expected=200)
 
+    def test_change_to_the_approved_srs_needs_a_new_approval(self):
+        _business_plan_id, plan_id, requirements_id, detail = self.ready_requirements()
+        workspace = TEST_ROOT / "workspaces" / f"project-{plan_id}"
+        (workspace / ".fake-auto").write_text("complete-change")
+        version = detail["requirements"]["current_version"]
+        self.post(f"/requirements/{requirements_id}/approve", {"version": version}, expected=200)
+
+        def waiting():
+            items = self.client.get("/api/v1/orchestrator").json()["items"]
+            step = next(item for item in items if item["plan_id"] == plan_id)["step"]
+            return step if step["kind"] == "requirements_change" else None
+
+        step = wait_for(waiting, timeout=60)
+        self.assertEqual([item["path"] for item in step["change"]["files"]], [".beta-leonis/approved/SRS.md"])
+        self.assertEqual(self.tasks(plan_id)["developer"]["status"], "blocked")
+        (workspace / ".fake-auto").write_text("complete")
+        decided = self.client.post(
+            f"/api/v1/orchestrator/plans/{plan_id}/decisions",
+            json={"action": "reject_change", "task_id": step["task_id"], "version": step["change"]["version"],
+                  "comment": "Guests need an account"},
+            headers=ORIGIN,
+        )
+        self.assertEqual(decided.status_code, 200, decided.text)
+        self.assertNotIn("Guests can check out", (workspace / ".beta-leonis/approved/SRS.md").read_text())
+        wait_for(lambda: self.tasks(plan_id)["qa_engineer"]["status"] == "completed", timeout=60)
+
     def test_invalid_requirements_cannot_be_approved(self):
         business_plan_id, detail = self.planned()
         self.post(f"/plans/{business_plan_id}/messages", {"message": "add: FAKE-INVALID-REQS"}, expected=202)

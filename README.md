@@ -170,8 +170,23 @@ decision.
   `MEDIUM` and `HIGH` findings go back automatically, and every task that builds
   on the changed work runs again. With several causes, the earliest agent goes
   first and each agent gets its own points. `LOW` findings do not hold the work.
+- **Your approval covers one version.** When you approve the requirements, their
+  exact content is stored in the task database as a numbered version. Before a
+  task starts and after it ends, the project is compared with it. Any difference
+  withdraws the approval and holds every engineering task, also in the Execution
+  Queue. An agent can also ask for a change with
+  `BETA-LEONIS-CHANGE-REQUEST: <text>`. The Orchestrator page shows what would
+  change:
+  - **Approve new version** binds the approval to it, and all engineering work
+    done so far runs again. A request in words is added to
+    `.beta-leonis/approved/CHANGES.md`.
+  - **Reject and restore** puts the approved files back and sends the agent back
+    to work with your comment.
+
+  It covers `.beta-leonis/approved/` and, for Plan Builder projects,
+  `docs/requirements/` and the Product Manager's `RESULT.md`.
 - **Security gate.** After every task, code checks the project for secrets,
-  OWASP code patterns, changes to approved documents, changes by the read-only
+  OWASP code patterns, changes by the read-only
   reviewer, delivery files changed by anyone but DevOps, writing into another
   agent's reports, links out of the project, and mass deletion. The Code
   Reviewer must also report all ten OWASP Top 10:2025 categories.
@@ -702,6 +717,11 @@ workspaces/       planning and project workspaces (git-ignored)
 - Root-cause routing relies on the Code Reviewer and QA naming the right cause.
   The security gate does not rely on any agent, but its OWASP rules are a small
   set of code patterns, not a full security scanner.
+- The approval check sees changed files and explicit requests. It cannot see that
+  an agent quietly built something else; the Code Reviewer has to report that.
+- After an approved change, the Requirements Review page of a Business Planning
+  project still shows the version from before it. The current documents are in
+  `.beta-leonis/approved/`.
 - The scope rules look at the project folder only. They do not see what an agent
   did elsewhere on your computer; Claude Code's permission prompts cover that.
 - Results you submit in the Execution Queue are your own decision and skip the

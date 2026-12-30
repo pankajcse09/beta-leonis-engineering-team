@@ -42,6 +42,8 @@ const STEP_MS: Record<string, number> = {
   guardrails_stopped: 2200,
   auto_chain_paused: 3000,
   task_sent_back: 2600,
+  requirements_change_proposed: 3000,
+  requirements_change_approved: 1900,
 };
 
 export interface AgentWorkflowProps {
@@ -145,7 +147,7 @@ export function AgentWorkflow(props: AgentWorkflowProps) {
   ];
 
   const selected = selectedId ? graph?.byId.get(selectedId) : undefined;
-  const focusId = graph && states ? focusNode(graph, states) : "";
+  const focusId = graph && states ? focusNode(graph, states, snapshot?.requirements === "changed") : "";
   const complete = snapshot ? Object.values(snapshot.tasks).filter((task) => task.status === "completed").length : 0;
   const currentEvent = stepEvent(events, steps[position], automatic);
   const shown = (mode === "live" ? events : events.slice(0, steps[position])).filter(isVisible).slice(-4).reverse();
@@ -315,6 +317,8 @@ const clock = (value: string) =>
 
 function describe(node: GraphNode, state: NodeState, snapshot: WorkflowSnapshot) {
   if (node.id === PLAN_GATE && state === "review") return "Waiting for you to approve the plan.";
+  if (node.id === REQUIREMENTS_GATE && snapshot.requirements === "changed")
+    return "The approved requirements would change. Approve the new version or restore the old one.";
   if (node.id === REQUIREMENTS_GATE && state === "review") return "Waiting for you to approve the requirements.";
   if (node.kind === "end") return "All tasks are complete.";
   if (node.taskId) {
@@ -374,6 +378,7 @@ function NodePanel({
   let action: { label: string; run: () => void } | null = null;
   if (live) {
     if (node.id === PLAN_GATE && state === "review") action = { label: "Open Approval Center", run: () => actions.onOpenApprovals(plan.plan_id) };
+    else if (node.id === REQUIREMENTS_GATE && snapshot.requirements === "changed") action = { label: "Open Orchestrator", run: actions.onOpenOrchestrator };
     else if ((node.id === REQUIREMENTS_GATE || managed) && state !== "completed")
       action =
         plan.workflow_mode === "business_gated"
@@ -416,7 +421,7 @@ function NodePanel({
 
       {problem && <p className="wf-problem">{problem}</p>}
       {node.id === PLAN_GATE && <p>Nothing runs until you approve the plan.</p>}
-      {node.id === REQUIREMENTS_GATE && <p>After your approval the Orchestrator runs the architect, developer, reviewer and QA by itself.</p>}
+      {node.id === REQUIREMENTS_GATE && <p>After your approval the Orchestrator runs the architect, developer, reviewer and QA by itself. It covers exactly the version you approved: if the requirements change, you are asked again.</p>}
 
       {snap?.feedback && (
         <p className="wf-feedback">

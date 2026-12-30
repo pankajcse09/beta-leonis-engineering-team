@@ -11,12 +11,14 @@ router = APIRouter(prefix="/api/v1/orchestrator", tags=["Beta Leonis Orchestrato
 class DecisionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    action: Literal["start", "accept", "send_back", "pause", "resume"]
+    action: Literal["start", "accept", "send_back", "pause", "resume", "approve_change", "reject_change"]
     task_id: str | None = Field(default=None, max_length=100)
     comment: str | None = Field(default=None, max_length=2000)
     target_task_id: str | None = Field(default=None, max_length=100)
     # Explicit confirmation when a guardrail or a risky review stopped the result.
     acknowledge: bool = False
+    # The requirements version on screen, so an approval never covers a later one.
+    version: int | None = None
 
 
 @router.get("")

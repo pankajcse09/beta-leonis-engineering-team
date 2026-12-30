@@ -23,6 +23,7 @@ const reviewStep: OrchestratorStep = {
   risk: "HIGH",
   risk_note: "SQL injection",
   needs_acknowledgement: true,
+  change: null,
 };
 
 function setup(step: OrchestratorStep, canPause = false) {
@@ -92,6 +93,31 @@ describe("Orchestrator", () => {
     expect(decisions).toEqual([
       { task_id: "t-review", action: "send_back", comment: "Use bound parameters", target_task_id: "t-impl" },
     ]);
+  });
+
+  it("shows exactly what a new approval covers and sends that version", async () => {
+    const step: OrchestratorStep = {
+      ...reviewStep,
+      kind: "requirements_change",
+      agent_id: "solution_architect",
+      actions: ["approve_change", "reject_change"],
+      findings: [],
+      observations: [],
+      risk: null,
+      change: {
+        version: 3,
+        approved_version: 1,
+        request: null,
+        files: [{ path: "docs/requirements/requirements.md", status: "changed", diff: "@@ -1 +1 @@\n-old\n+new", truncated: false }],
+      },
+    };
+    const { decisions, user } = setup(step);
+    expect(await screen.findByText(/You approved version 1. This would be version 3, proposed by the Solution Architect/)).toBeTruthy();
+    expect(screen.getByText("+new").className).toBe("added");
+    expect(screen.queryByRole("button", { name: /Accept result/ })).toBeNull();
+    expect(button(/Reject and restore/).disabled).toBe(true);
+    await user.click(button(/Approve new version/));
+    expect(decisions).toEqual([{ task_id: "t-review", action: "approve_change", comment: "", version: 3 }]);
   });
 
   it("offers only what the step allows", async () => {

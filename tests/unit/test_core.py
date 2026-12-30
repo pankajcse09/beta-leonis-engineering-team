@@ -163,7 +163,7 @@ class TaskQueueMigrationTests(unittest.IsolatedAsyncioTestCase):
         await store.initialize()  # idempotent
 
         with sqlite3.connect(self.db) as conn:
-            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 5)
             plan_columns = {row[1] for row in conn.execute("PRAGMA table_info(plans)")}
             self.assertTrue(
                 {"workflow_mode", "requirements_status", "auto_paused_reason"} <= plan_columns

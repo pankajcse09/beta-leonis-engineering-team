@@ -114,10 +114,12 @@ export type RequirementsState =
   | "not_required"
   | "in_progress"
   | "pending_review"
+  | "change_proposed"
   | "approved";
 export type ChainState =
   | "requirements_in_progress"
   | "awaiting_requirements_approval"
+  | "requirements_change"
   | "paused"
   | "running"
   | "manual_devops"
@@ -975,7 +977,22 @@ export function dismissScopeChange(id: string) {
 // Orchestrator
 // ------------------------------------------------------------------
 
-export type OrchestratorAction = "start" | "accept" | "send_back" | "pause" | "resume";
+export type OrchestratorAction =
+  | "start"
+  | "accept"
+  | "send_back"
+  | "pause"
+  | "resume"
+  | "approve_change"
+  | "reject_change";
+
+/** A change to the approved requirements that waits for a new approval. */
+export interface RequirementsChange {
+  version: number;
+  approved_version: number;
+  request: string | null;
+  files: Array<{ path: string; status: "added" | "changed" | "deleted"; diff: string; truncated: boolean }>;
+}
 
 export interface OrchestratorStep {
   owner: "human" | "agent" | "done";
@@ -991,6 +1008,7 @@ export interface OrchestratorStep {
   risk: string | null;
   risk_note: string;
   needs_acknowledgement: boolean;
+  change: RequirementsChange | null;
 }
 
 export interface OrchestratorItem {
@@ -1015,6 +1033,7 @@ export interface OrchestratorDecision {
   comment?: string;
   target_task_id?: string;
   acknowledge?: boolean;
+  version?: number;
 }
 
 export function getOrchestrator() {

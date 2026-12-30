@@ -14,6 +14,9 @@
    the human in the terminal. Anything unexpected pauses the chain, and
    so does a Code Reviewer result whose ``BETA-LEONIS-RISK`` line says
    HIGH or CRITICAL, or is missing.
+   The requirements approval covers one exact version of the documents
+   (``requirements_approval``). When they change, or an agent asks for a
+   change, every engineering task is held until the human decides.
 5. DevOps Engineer tasks stay manual (acknowledgement, start, submit).
 
 ``business_gated`` plans come from the Business Planning workflow: the
@@ -49,6 +52,7 @@ REQ_NOT_REQUIRED = "not_required"      # plan has no Product Manager task
 REQ_IN_PROGRESS = "in_progress"        # Product Manager tasks not all completed
 REQ_PENDING_REVIEW = "pending_review"  # waiting for the human decision
 REQ_APPROVED = "approved"
+REQ_CHANGE = "change_proposed"         # approval no longer matches the requirements
 
 # JARVIS-STATUS is the marker used before the project was renamed. It is
 # still accepted so results written by earlier task instructions count.
@@ -93,6 +97,9 @@ def requirements_state(plan: dict | None, pm_status_counts: dict[str, int]) -> s
     if not is_gated(plan):
         return REQ_NOT_APPLICABLE
 
+    if plan.get("requirements_status") == REQ_CHANGE:
+        return REQ_CHANGE
+
     if is_business(plan):
         # Driven by the Requirements Review Center (plans.requirements_status).
         status = plan.get("requirements_status")
@@ -132,6 +139,9 @@ def gate_reason(plan: dict | None, task: dict, req_state: str) -> str | None:
 
     if req_state in {REQ_APPROVED, REQ_NOT_REQUIRED}:
         return None
+
+    if req_state == REQ_CHANGE:
+        return "The approved requirements changed. Approve or reject the change on the Orchestrator page."
 
     if is_business(plan):
         if req_state == REQ_PENDING_REVIEW:
@@ -210,7 +220,9 @@ def chain_summary(plan: dict, tasks: list[dict], req_state: str | None) -> dict:
     auto_total = [t for t in tasks if t["assigned_agent_id"] in AUTO_AGENTS and t["status"] != "cancelled"]
     running = [t for t in tasks if t["status"] == "running"]
 
-    if req_state not in {REQ_APPROVED, REQ_NOT_REQUIRED}:
+    if req_state == REQ_CHANGE:
+        state = "requirements_change"
+    elif req_state not in {REQ_APPROVED, REQ_NOT_REQUIRED}:
         state = "awaiting_requirements_approval" if req_state == REQ_PENDING_REVIEW else "requirements_in_progress"
     elif plan.get("auto_paused_reason"):
         state = "paused"

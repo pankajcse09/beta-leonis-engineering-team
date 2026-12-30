@@ -19,7 +19,9 @@ from beta_leonis.api.orchestration_schemas import (
     OrchestrationResponse,
 )
 from beta_leonis.orchestration import workflow_policy as wf
+from beta_leonis.orchestration.guardrails import GuardrailError
 from beta_leonis.orchestration.models import TaskStatus
+from beta_leonis.orchestration.requirements_approval import record_approval
 from beta_leonis.orchestration.planning_service import (
     PlanningError,
     PlanningService,
@@ -353,9 +355,19 @@ async def get_requirements_review(request: Request, plan_id: str):
 
 
 async def _decide_requirements(request: Request, plan_id: str, approve: bool, comment: str | None):
-    await _gated_plan(request, plan_id)
-
     async with _decision_lock(request):
+        gated, tasks = await _gated_plan(request, plan_id)
+        if (
+            approve
+            and not wf.is_business(gated)
+            and wf.requirements_state(gated, wf.pm_counts_from_tasks(tasks)) == wf.REQ_PENDING_REVIEW
+        ):
+            # Before the gate opens: the approval covers exactly these files.
+            workspace = request.app.state.interactive_execution._project_workspace(plan_id)
+            try:
+                await record_approval(request.app.state.task_queue, gated, workspace, comment)
+            except GuardrailError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
         try:
             plan = await request.app.state.task_queue.decide_requirements(
                 plan_id, approve=approve, comment=comment

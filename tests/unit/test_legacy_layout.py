@@ -85,7 +85,7 @@ class LegacyLayoutTests(unittest.TestCase):
 
         with sqlite3.connect(database) as conn:
             row = conn.execute("SELECT instruction_file, result_file FROM task_executions").fetchone()
-            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 5)
         self.assertEqual(row, ("/w/project-p1/.beta-leonis/tasks/t1/TASK.md", "/w/project-p1/.beta-leonis/tasks/t1/RESULT.md"))
 
 

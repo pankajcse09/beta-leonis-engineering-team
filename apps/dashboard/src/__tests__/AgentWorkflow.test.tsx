@@ -145,6 +145,16 @@ describe("workflow state", () => {
     expect(look("stopped", "Guardrails stopped t-impl. Possible secrets")[0]).toBe("error");
   });
 
+  it("returns to the requirements gate when the approval was withdrawn", () => {
+    const item = plan({ requirements_state: "change_proposed", auto_paused_reason: "Guardrails stopped t-impl." });
+    const graph = buildGraph(item, tasks, name);
+    const snapshot = liveSnapshot(item, tasks, [execution("t-impl", { status: "awaiting_review" })]);
+    const states = nodeStates(graph, snapshot);
+    expect(states[REQUIREMENTS_GATE]).toBe("review");
+    expect(focusNode(graph, states, true)).toBe(REQUIREMENTS_GATE);
+    expect(orchestratorStatus(graph, states, snapshot).text).toBe("Requirements changed. Approve again");
+  });
+
   it("holds queued tasks behind an unapproved requirements gate", () => {
     const item = plan({ requirements_state: "pending_review" });
     const queued = [tasks[0], task("t-arch", "solution_architect", ["t-req"], "queued")];

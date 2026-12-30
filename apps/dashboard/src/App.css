@@ -1918,3 +1918,11 @@ ol.plan-items li::before, .plan-items li.muted-text::before { content: none; }
 .orch-rules li { display: flex; gap: 9px; font-size: 12px; color: var(--c-text-a7b5ca); line-height: 1.5; }
 .orch-rules svg { flex-shrink: 0; margin-top: 2px; color: var(--progress-done); }
 .orch-rules strong { display: block; color: var(--c-text-dfe7f5); }
+.orch-change { display: grid; gap: 10px; margin-bottom: 12px; }
+.orch-change blockquote { margin: 0; padding: 9px 12px; border-left: 3px solid var(--c-text-f0c97c); color: var(--c-text-dfe7f5); font-size: 13px; white-space: pre-line; overflow-wrap: anywhere; }
+.orch-change summary { cursor: pointer; color: var(--c-text-dfe7f5); font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+.orch-change pre { max-height: 320px; margin: 7px 0 0; padding: 9px 0; overflow: auto; border: 1px solid var(--c-line-26334a); border-radius: 7px; background: var(--c-bg-0d1526); color: var(--c-text-a7b5ca); font-size: 12px; line-height: 1.55; }
+.orch-change pre span { display: block; width: max-content; min-width: 100%; padding: 0 12px; box-sizing: border-box; }
+.orch-change pre .added { background: var(--c-bg-15382f); color: var(--c-text-85dcb8); }
+.orch-change pre .removed { background: var(--c-bg-4a2328); color: var(--c-text-ffc9c3); }
+.status-badge.change-proposed { background: var(--c-bg-453621); color: var(--c-text-f0c97c); }
