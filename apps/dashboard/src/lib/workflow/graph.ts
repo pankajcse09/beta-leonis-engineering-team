@@ -1,7 +1,7 @@
 import type { PlanSummaryItem, Task, TaskExecution } from "../../api";
 
 /** What a tile on the Agent Workflow page is showing. */
-export type NodeState = "idle" | "queued" | "running" | "review" | "completed" | "error" | "cancelled";
+export type NodeState = "idle" | "queued" | "running" | "checking" | "review" | "completed" | "error" | "cancelled";
 
 export type NodeKind = "trigger" | "agent" | "gate" | "end";
 
@@ -17,8 +17,6 @@ export interface GraphNode {
   y: number;
   width: number;
   height: number;
-  /** Above, on or below the centre line. Tools fan out on the free side. */
-  lane: -1 | 0 | 1;
 }
 
 export interface GraphEdge {
@@ -31,7 +29,8 @@ export interface WorkflowGraph {
   nodes: GraphNode[];
   edges: GraphEdge[];
   byId: Map<string, GraphNode>;
-  orchestrator: { x: number; y: number; targets: string[]; automatic: boolean };
+  /** The rail above the agents. Every report and every order goes through it. */
+  orchestrator: { x: number; y: number; width: number; height: number; targets: string[]; automatic: boolean };
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
 }
 
@@ -46,6 +45,9 @@ export interface WorkflowSnapshot {
   tasks: Record<string, TaskSnapshot>;
 }
 
+/** What the security gate said about a task's latest result. */
+export type GateResult = "none" | "checking" | "passed" | "stopped";
+
 export interface TaskSnapshot {
   status: string;
   /** The Claude Code session ended and a person has to decide. */
@@ -54,6 +56,11 @@ export interface TaskSnapshot {
   resultReady: boolean;
   automatic: boolean;
   problem: string | null;
+  gate: GateResult;
+  /** What the task has to fix, while it is being redone. */
+  feedback: string | null;
+  /** How often the task was sent back. */
+  rounds: number;
 }
 
 export const START = "start";
@@ -69,7 +76,10 @@ const REQUIREMENTS_AGENT = "product_manager";
 const AGENT_SIZE = { width: 222, height: 78 };
 const TILE_SIZE = { width: 88, height: 84 };
 const GAP_X = 104;
-const LANE_Y = 260;
+/** Parallel tasks run one after another, so each gets its own column, a step lower. */
+const STEP_Y = 136;
+const RAIL_HEIGHT = 50;
+const RAIL_GAP = 132;
 
 type PlanLike = Pick<PlanSummaryItem, "plan_id" | "objective" | "project_name" | "status" | "workflow_mode">;
 
@@ -179,32 +189,28 @@ export function buildGraph(plan: PlanLike, tasks: Task[], agentLabel: (id: strin
   const nodes: GraphNode[] = [];
   let x = 0;
   columns.forEach((column) => {
-    const wide = column.some((id) => describe(id).kind === "agent");
-    const columnWidth = wide ? AGENT_SIZE.width : TILE_SIZE.width;
     column.forEach((id, row) => {
       const info = describe(id);
       const size = info.kind === "agent" ? AGENT_SIZE : TILE_SIZE;
-      const offset = row - (column.length - 1) / 2;
-      nodes.push({
-        id,
-        ...info,
-        ...size,
-        x: x + (columnWidth - size.width) / 2,
-        y: offset * LANE_Y - size.height / 2,
-        lane: offset < 0 ? -1 : offset > 0 ? 1 : 0,
-      });
+      nodes.push({ id, ...info, ...size, x, y: row * STEP_Y - size.height / 2 });
+      x += size.width + GAP_X;
     });
-    x += columnWidth + GAP_X;
   });
 
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const automatic = isGated(plan);
-  const targets = tasks
-    .filter((task) => !automatic || AUTO_AGENTS.includes(task.assigned_agent_id))
-    .map((task) => task.task_id);
-  const first = targets.map((id) => byId.get(id)!).sort((a, b) => a.x - b.x)[0];
-  const top = Math.min(...nodes.map((node) => node.y));
-  const orchestrator = { x: (first?.x ?? 0) + 20, y: top - 210, targets, automatic };
+  const targets = tasks.map((task) => task.task_id);
+  const tiles = targets.map((id) => byId.get(id)!);
+  const left = Math.min(...tiles.map((tile) => tile.x), x) - 20;
+  const right = Math.max(...tiles.map((tile) => tile.x + tile.width), left + 400) + 20;
+  const orchestrator = {
+    x: left,
+    y: -AGENT_SIZE.height / 2 - RAIL_GAP - RAIL_HEIGHT,
+    width: right - left,
+    height: RAIL_HEIGHT,
+    targets,
+    automatic,
+  };
 
   return {
     nodes,
@@ -231,18 +237,27 @@ export const emptyTask = (status = "awaiting_approval"): TaskSnapshot => ({
   resultReady: false,
   automatic: false,
   problem: null,
+  gate: "none",
+  feedback: null,
+  rounds: 0,
 });
 
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+const names = (reason: string | null, taskId: string) =>
+  reason !== null && new RegExp(`(^|[^\\w-])${escape(taskId)}([^\\w-]|$)`).test(reason);
+
 /**
- * The chain records why it paused as a sentence naming the task. Stopping a
- * session yourself also pauses it; that needs review, but it is not an error.
+ * The Orchestrator records why it stopped as a sentence naming the task. Stopping
+ * a session yourself also pauses it; that needs review, but it is not an error.
  */
 export function pauseProblem(taskId: string, reason: string | null) {
-  if (!reason || reason.startsWith("You stopped")) return null;
-  return new RegExp(`(^|[^\\w-])${escape(taskId)}([^\\w-]|$)`).test(reason) ? reason : null;
+  return names(reason, taskId) && !reason!.startsWith("You stopped") ? reason : null;
 }
+
+/** The result is with the security gate or the router, not with the human. */
+const beingChecked = (taskId: string, task: TaskSnapshot, reason: string | null) =>
+  task.gate === "checking" || (task.gate === "passed" && task.automatic && !names(reason, taskId));
 
 export function taskState(taskId: string, snapshot: WorkflowSnapshot): NodeState {
   const task = snapshot.tasks[taskId];
@@ -257,7 +272,8 @@ export function taskState(taskId: string, snapshot: WorkflowSnapshot): NodeState
       return "cancelled";
     case "running":
       if (task.problem || pauseProblem(taskId, snapshot.pausedReason)) return "error";
-      return task.awaitingReview ? "review" : "running";
+      if (!task.awaitingReview) return "running";
+      return beingChecked(taskId, task, snapshot.pausedReason) ? "checking" : "review";
     case "queued":
       return pauseProblem(taskId, snapshot.pausedReason) ? "error" : "queued";
     default:
@@ -301,7 +317,7 @@ export function nodeStates(graph: WorkflowGraph, snapshot: WorkflowSnapshot): Re
   return result;
 }
 
-const FOCUS_ORDER: NodeState[] = ["running", "error", "review", "queued"];
+const FOCUS_ORDER: NodeState[] = ["running", "checking", "error", "review", "queued"];
 
 /** The tile the camera follows: where work is happening, or what needs you. */
 export function focusNode(graph: WorkflowGraph, states: Record<string, NodeState>): string {
@@ -313,12 +329,38 @@ export function focusNode(graph: WorkflowGraph, states: Record<string, NodeState
   return done.at(-1)?.id ?? START;
 }
 
-/** Current state as reported by the API. */
+/** What the Orchestrator is doing, in a few words. */
+export function orchestratorStatus(
+  graph: WorkflowGraph,
+  states: Record<string, NodeState>,
+  snapshot: WorkflowSnapshot,
+): { state: "standby" | "active" | "paused"; text: string } {
+  if (!graph.orchestrator.automatic) return { state: "standby", text: "You start each task" };
+  if (snapshot.pausedReason) return { state: "paused", text: "Stopped. Waiting for you" };
+
+  const find = (test: (id: string) => boolean) => graph.nodes.find((node) => node.taskId && test(node.taskId));
+  const checking = find((id) => states[id] === "checking");
+  if (checking) return { state: "active", text: `Checking the ${checking.label}'s result` };
+  const redo = find((id) => Boolean(snapshot.tasks[id]?.feedback) && ["queued", "running"].includes(states[id]));
+  if (redo) return { state: "active", text: `Sent back to the ${redo.label}` };
+  const running = find((id) => states[id] === "running");
+  if (running) return { state: "active", text: `${running.label} is working` };
+  if (graph.nodes.some((node) => states[node.id] === "review" || states[node.id] === "error"))
+    return { state: "paused", text: "Waiting for you" };
+  const ready = find((id) => states[id] === "queued");
+  if (ready)
+    return AUTO_AGENTS.includes(ready.agentId!)
+      ? { state: "active", text: `Starting the ${ready.label}` }
+      : { state: "paused", text: `Waiting for you to start the ${ready.label}` };
+  return { state: "standby", text: "Standing by" };
+}
+
+/** Current state as reported by the API. `history` adds what only the events tell. */
 export function liveSnapshot(
   plan: PlanSummaryItem,
   tasks: Task[],
   executions: TaskExecution[],
-  problems: Record<string, string | null> = {},
+  history: Record<string, TaskSnapshot> = {},
   activeSessions: string[] | null = null,
 ): WorkflowSnapshot {
   const latest = new Map<string, TaskExecution>();
@@ -362,7 +404,10 @@ export function liveSnapshot(
             prepared: execution?.status === "prepared",
             resultReady: task.status === "completed" || (waiting && !lost),
             automatic: execution?.mode === "auto" || execution?.mode === "headless",
-            problem: problems[task.task_id] ?? null,
+            problem: history[task.task_id]?.problem ?? null,
+            gate: history[task.task_id]?.gate ?? "none",
+            feedback: history[task.task_id]?.feedback ?? null,
+            rounds: history[task.task_id]?.rounds ?? 0,
           },
         ];
       }),

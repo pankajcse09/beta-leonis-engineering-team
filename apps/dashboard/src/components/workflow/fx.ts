@@ -21,6 +21,8 @@ interface Comet {
   started: number;
   duration: number;
   tone: Tone;
+  /** Travels the path from its end to its start. */
+  reverse: boolean;
   target: string | null;
 }
 
@@ -172,22 +174,27 @@ export class WorkflowFx {
     const arrival = new Map<string, number>();
 
     for (const effect of effects) {
-      if (effect.type === "handoff" || effect.type === "dispatch") {
-        const key = effect.type === "handoff" ? `${effect.from}->${effect.to}` : `dispatch->${effect.to}`;
+      if (effect.type === "handoff" || effect.type === "dispatch" || effect.type === "report") {
+        const key =
+          effect.type === "handoff"
+            ? `${effect.from}->${effect.to}`
+            : `dispatch->${effect.type === "report" ? effect.from : effect.to}`;
         const path = this.world.querySelector<SVGPathElement>(`[data-wire="${CSS.escape(key)}"]`);
         if (!path) continue;
         const length = path.getTotalLength();
         const duration = Math.max(620, Math.min(1500, length * 2.6));
         // A hand-off that continues another one waits for it to arrive.
         const started = effect.type === "handoff" ? (arrival.get(effect.from) ?? now) : now;
-        arrival.set(effect.to, started + duration + SWEEP_MS * 0.6);
+        if (effect.type === "handoff") arrival.set(effect.to, started + duration + SWEEP_MS * 0.6);
+        const rework = effect.type === "dispatch" && effect.rework;
         this.comets.push({
           path,
           length,
           started,
           duration,
-          tone: effect.type === "handoff" ? "hot" : "cool",
-          target: effect.type === "handoff" ? effect.to : null,
+          tone: effect.type === "report" ? "cool" : rework ? "review" : "hot",
+          reverse: effect.type === "report",
+          target: effect.type === "handoff" || rework ? effect.to : null,
         });
       } else if (effect.type === "ignite") {
         this.sweeps.push({ tile: effect.node, started: now, tone: "hot" });
@@ -330,11 +337,12 @@ export class WorkflowFx {
     const head = ease(Math.min(1, progress)) * comet.length;
     const tail = Math.min(head, comet.tone === "hot" ? 118 : 70);
     const points = 16;
-    let previous = comet.path.getPointAtLength(head);
+    const at = (distance: number) => comet.path.getPointAtLength(comet.reverse ? comet.length - distance : distance);
+    let previous = at(head);
     const front = previous;
 
     for (let i = 1; i <= points; i += 1) {
-      const point = comet.path.getPointAtLength(head - (tail * i) / points);
+      const point = at(head - (tail * i) / points);
       const heat = 1 - i / points;
       this.glow(context, point.x, point.y, 9 + heat * 17, comet.tone, 0.1 + heat * 0.42);
       context.globalAlpha = heat;
@@ -349,7 +357,7 @@ export class WorkflowFx {
     this.glow(context, front.x, front.y, comet.tone === "hot" ? 36 : 22, comet.tone, 0.9);
 
     if (Math.random() < 0.75) {
-      const behind = comet.path.getPointAtLength(Math.max(0, head - Math.random() * tail));
+      const behind = at(Math.max(0, head - Math.random() * tail));
       this.spark(behind.x, behind.y, Math.random() * Math.PI * 2, 10 + Math.random() * 30, comet.tone);
     }
 

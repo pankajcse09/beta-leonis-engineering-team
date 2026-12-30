@@ -507,6 +507,7 @@ function Dashboard() {
             {page === "workflow" && (
               <AgentWorkflow
                 plans={plans}
+                onOpenOrchestrator={() => setPage("orchestrator")}
                 onOpenQueue={() => setPage("queue")}
                 onOpenApprovals={(planId) => {
                   setApprovalPlanId(planId);

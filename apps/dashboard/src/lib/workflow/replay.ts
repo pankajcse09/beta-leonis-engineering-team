@@ -13,10 +13,14 @@ import {
   type WorkflowSnapshot,
 } from "./graph";
 
-/** A visual reaction to one event. "handoff" travels a wire, "ignite" lights a tile. */
+/**
+ * A visual reaction to one event. "handoff" travels a wire, "dispatch" goes from the
+ * Orchestrator to an agent, "report" comes back, "ignite" lights a tile.
+ */
 export type WorkflowEffect =
   | { type: "handoff"; from: string; to: string }
-  | { type: "dispatch"; to: string }
+  | { type: "dispatch"; to: string; rework?: boolean }
+  | { type: "report"; from: string }
   | { type: "ignite"; node: string }
   | { type: "burst"; node: string; tone: "done" | "error" | "review" };
 
@@ -44,15 +48,30 @@ const VISIBLE = new Set([
   "dependency_satisfied",
   "auto_chain_paused",
   "auto_chain_resumed",
+  "guardrails_passed",
+  "guardrails_stopped",
+  "task_sent_back",
+  "observation_routed",
 ]);
 
 export const isVisible = (event: ActivityEvent) => VISIBLE.has(event.event_type);
 
-/** Positions (event counts) a replay stops at, one per visible event. */
-export function replaySteps(events: ActivityEvent[]): number[] {
-  const steps = events.flatMap((event, index) => (isVisible(event) ? [index + 1] : []));
-  return steps.length ? steps : [0];
+/**
+ * Positions (event counts) a replay stops at, one per visible event with the
+ * bookkeeping that follows it. When the Orchestrator hands out the work, a task
+ * becoming ready is not a step of its own.
+ */
+export function replaySteps(events: ActivityEvent[], automatic = false): number[] {
+  const starts = events.flatMap((event, index) => (isStep(event, automatic) ? [index] : []));
+  return starts.length ? starts.map((_, step) => starts[step + 1] ?? events.length) : [0];
 }
+
+const isStep = (event: ActivityEvent, automatic: boolean) =>
+  isVisible(event) && !(automatic && event.event_type === "dependency_satisfied");
+
+/** The event a replay step is about. */
+export const stepEvent = (events: ActivityEvent[], count: number, automatic = false) =>
+  events.slice(0, count).findLast((event) => isStep(event, automatic));
 
 const text = (value: unknown) => (typeof value === "string" && value ? value : null);
 
@@ -81,9 +100,15 @@ export function snapshotAt(
         task.awaitingReview = false;
         task.prepared = false;
         task.problem = null;
+        if (event.to_status !== "completed") Object.assign(task, { gate: "none", resultReady: false });
       }
       task.status = event.to_status;
-      if (event.to_status === "completed") task.resultReady = true;
+      if (event.to_status === "completed") {
+        task.resultReady = true;
+        task.feedback = null;
+        // Plans that ran before the security gate existed have no verdict.
+        if (task.gate === "checking") task.gate = "none";
+      }
     }
 
     switch (event.event_type) {
@@ -124,7 +149,23 @@ export function snapshotAt(
         if (task && task.status === "running") {
           task.awaitingReview = true;
           task.resultReady = event.details.result_file_present === true;
+          if (gated) task.gate = "checking";
         }
+        break;
+      case "guardrails_passed":
+      case "guardrails_accepted":
+        if (task) task.gate = "passed";
+        break;
+      case "guardrails_stopped":
+        if (task) task.gate = "stopped";
+        break;
+      case "task_sent_back":
+        if (task) Object.assign(task, { feedback: text(event.details.feedback), rounds: task.rounds + 1 });
+        // Your decision also settles the pause; the Orchestrator's own does not touch it.
+        if (event.actor === "owner") pausedReason = null;
+        break;
+      case "observation_routed":
+        if (task) task.feedback = text(event.details.feedback);
         break;
       case "requirements_generation_started":
         pending = false;
@@ -167,11 +208,12 @@ export function snapshotAt(
   };
 }
 
-/** Last recorded problem per task that a later event has not cleared. */
-export function openProblems(plan: PlanSummaryItem, tasks: Task[], events: ActivityEvent[]) {
-  const { tasks: state } = snapshotAt(plan, tasks, events, events.length);
-  return Object.fromEntries(Object.entries(state).map(([id, task]) => [id, task.problem]));
-}
+/** Problems, gate results and feedback per task, which only the events tell. */
+export const taskHistory = (plan: PlanSummaryItem, tasks: Task[], events: ActivityEvent[]) =>
+  snapshotAt(plan, tasks, events, events.length).tasks;
+
+/** ID of the shield on a task's line to the Orchestrator. */
+export const guardId = (taskId: string) => `guard:${taskId}`;
 
 /** Decide which wires and tiles react to an event. */
 export function effectsFor(event: ActivityEvent, graph: WorkflowGraph): WorkflowEffect[] {
@@ -198,7 +240,21 @@ export function effectsFor(event: ActivityEvent, graph: WorkflowGraph): Workflow
 
   if (!task) return [];
 
+  const hub = graph.orchestrator.automatic;
+
   switch (event.event_type) {
+    case "guardrails_passed":
+      return hub ? [{ type: "burst", node: guardId(task), tone: "done" }] : [];
+    case "guardrails_stopped":
+      return hub
+        ? [
+            { type: "burst", node: guardId(task), tone: "error" },
+            { type: "burst", node: task, tone: "error" },
+          ]
+        : [];
+    case "task_sent_back":
+    case "observation_routed":
+      return [{ type: "dispatch", to: task, rework: true }];
     case "auto_task_dispatched":
     case "task_execution_prepared":
       return [{ type: "dispatch", to: task }];
@@ -206,11 +262,11 @@ export function effectsFor(event: ActivityEvent, graph: WorkflowGraph): Workflow
     case "task_execution_resumed":
       return [{ type: "ignite", node: task }];
     case "claude_task_session_ended":
-      return [{ type: "burst", node: task, tone: "review" }];
+      return hub ? [{ type: "report", from: task }] : [{ type: "burst", node: task, tone: "review" }];
     case "requirements_version_ready":
       return graph.byId.has(REQUIREMENTS_GATE) ? send(task) : [];
     case "task_completed":
-      // Wires to other tasks light up when those tasks are actually unlocked.
+      // Other tasks get their work from the Orchestrator, or light up when they are unlocked.
       return [
         { type: "burst", node: task, tone: "done" },
         ...send(
@@ -221,6 +277,7 @@ export function effectsFor(event: ActivityEvent, graph: WorkflowGraph): Workflow
         ),
       ];
     case "dependency_satisfied":
+      if (hub) return [];
       return graph.edges
         .filter((edge) => edge.to === task && graph.byId.get(edge.from)?.taskId)
         .map((edge) => ({ type: "handoff", from: edge.from, to: task }));
@@ -239,8 +296,8 @@ export function effectsFor(event: ActivityEvent, graph: WorkflowGraph): Workflow
 const DEMO_ID = "demo";
 
 /**
- * A made-up run of the standard task chain (TASK_TEMPLATE in
- * orchestration/business_service.py), so the page can be shown without
+ * A made-up run of the standard tasks (TASK_TEMPLATE in
+ * orchestration/business_service.py) through the Orchestrator, so the page can be shown without
  * running Claude Code. It never touches the API and is labelled in the UI.
  */
 export function demoRun(): { plan: PlanSummaryItem; tasks: Task[]; events: ActivityEvent[] } {
@@ -283,6 +340,7 @@ export function demoRun(): { plan: PlanSummaryItem; tasks: Task[]; events: Activ
     to_status: string | null = null,
     details: Record<string, unknown> = {},
     wait = 2,
+    actor = "demo",
   ) => {
     minute += wait;
     events.push({
@@ -292,7 +350,7 @@ export function demoRun(): { plan: PlanSummaryItem; tasks: Task[]; events: Activ
       event_type,
       from_status: null,
       to_status,
-      actor: "demo",
+      actor,
       details,
       created_at: at(minute),
     });
@@ -303,7 +361,13 @@ export function demoRun(): { plan: PlanSummaryItem; tasks: Task[]; events: Activ
     add("task_claimed", id, "running", {}, 0);
     add("task_execution_started", id, null, { mode: automatic ? "auto" : "manual" }, 0);
     minute += minutes;
+    add("claude_task_session_ended", id, null, { result_file_present: true });
   };
+  const pass = (id: string, wait = 0) => {
+    add("guardrails_passed", id, null, {}, 0);
+    add("task_completed", id, "completed", {}, wait);
+  };
+  const ready = (...ids: string[]) => ids.forEach((id) => add("dependency_satisfied", id, "queued", {}, 0));
 
   add("plan_created", null, "awaiting_approval");
   add("plan_approved", null, "approved");
@@ -314,30 +378,46 @@ export function demoRun(): { plan: PlanSummaryItem; tasks: Task[]; events: Activ
   add("requirements_version_ready", "demo-req", null, { version: 1 }, 9);
   add("task_completed", "demo-req", "completed", {}, 6);
   add("requirements_approved", null, null, {}, 0);
-  add("dependency_satisfied", "demo-arch", "queued", {}, 0);
+  ready("demo-arch");
 
   run("demo-arch", 14);
-  add("task_completed", "demo-arch", "completed");
-  add("dependency_satisfied", "demo-impl", "queued", {}, 0);
+  pass("demo-arch");
+  ready("demo-impl");
 
+  // The security gate finds a secret: only a person may decide.
   run("demo-impl", 21);
-  add("claude_task_session_ended", "demo-impl", null, { result_file_present: true });
-  add("auto_chain_paused", null, null, { reason: "demo-impl reported BLOCKED: the test database is not available" }, 0);
-  add("auto_chain_resumed", null, null, {}, 8);
-  add("task_execution_resumed", "demo-impl", null, { mode: "auto" }, 0);
-  add("task_completed", "demo-impl", "completed", {}, 17);
-  add("dependency_satisfied", "demo-review", "queued", {}, 0);
-  add("dependency_satisfied", "demo-qa", "queued", {}, 0);
+  add("guardrails_stopped", "demo-impl", null, {}, 0);
+  add(
+    "auto_chain_paused",
+    null,
+    null,
+    { reason: "Guardrails stopped demo-impl. Possible secrets in: config.py (an API key)." },
+    0,
+  );
+  add("task_sent_back", "demo-impl", "queued", { feedback: "Read the key from the environment", round: 1 }, 6, "owner");
+  run("demo-impl", 7);
+  pass("demo-impl");
+  ready("demo-review", "demo-qa");
 
+  // The reviewer finds a bug: the Orchestrator sends it to whoever caused it.
   run("demo-review", 8);
-  add("task_completed", "demo-review", "completed");
-  run("demo-qa", 16);
-  add("task_completed", "demo-qa", "completed");
-  add("dependency_satisfied", "demo-ops", "queued", {}, 0);
+  add("guardrails_passed", "demo-review", null, {}, 0);
+  add("task_sent_back", "demo-impl", "queued", { feedback: "[CODE HIGH] The order total ignores the discount", round: 2 }, 0);
+  add("dependency_reopened", "demo-review", "blocked", {}, 0);
+  add("dependency_reopened", "demo-qa", "blocked", {}, 0);
+  run("demo-impl", 9);
+  pass("demo-impl");
+  ready("demo-review", "demo-qa");
 
+  run("demo-review", 6);
+  pass("demo-review");
+  run("demo-qa", 16);
+  pass("demo-qa");
+  ready("demo-ops");
+
+  // DevOps is started and accepted by a person.
   run("demo-ops", 11);
-  add("claude_task_session_ended", "demo-ops", null, { result_file_present: true });
-  add("task_completed", "demo-ops", "completed", {}, 5);
+  pass("demo-ops", 5);
 
   const plan: PlanSummaryItem = {
     plan_id: DEMO_ID,

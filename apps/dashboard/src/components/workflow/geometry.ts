@@ -7,7 +7,7 @@ export interface Box {
   height: number;
 }
 
-export const ORCHESTRATOR_BOX = { width: 156, height: 74 };
+export const GUARD_SIZE = 38;
 export const TOOL_SIZE = 78;
 
 export interface ToolBox extends Box {
@@ -15,22 +15,34 @@ export interface ToolBox extends Box {
   round: boolean;
 }
 
-/** Tool tiles fan out on the side of the agent that has free space. */
+/** An agent's line to the Orchestrator meets the tile right of its state label. */
+export const spokeX = (node: Box) => node.x + node.width / 2 + 60;
+
+export const spokePath = (rail: Box, node: Box) => `M${spokeX(node)} ${rail.y + rail.height}V${node.y}`;
+
+/** The security check every report passes on its way up. */
+export const guardBox = (rail: Box, node: Box): Box => ({
+  x: spokeX(node) - GUARD_SIZE / 2,
+  y: rail.y + rail.height + 36,
+  width: GUARD_SIZE,
+  height: GUARD_SIZE,
+});
+
+/** Tool tiles fan out below the agent. */
 export function toolBoxes(node: GraphNode): ToolBox[] {
-  const side = node.lane < 0 ? -1 : 1;
   const centre = node.x + node.width / 2;
-  const edge = side > 0 ? node.y + node.height : node.y;
+  const edge = node.y + node.height;
   const place = (offset: number, distance: number) => ({
     x: centre + offset - TOOL_SIZE / 2,
-    y: edge + side * distance - TOOL_SIZE / 2,
+    y: edge + distance - TOOL_SIZE / 2,
     width: TOOL_SIZE,
     height: TOOL_SIZE,
   });
   return [
-    { id: "instructions", round: true, ...place(-140, 128) },
-    { id: "claude", round: true, ...place(0, 128) },
-    { id: "workspace", round: true, ...place(140, 128) },
-    { id: "result", round: false, ...place(0, 256) },
+    { id: "instructions", round: true, ...place(-140, 112) },
+    { id: "claude", round: true, ...place(0, 112) },
+    { id: "workspace", round: true, ...place(140, 112) },
+    { id: "result", round: false, ...place(0, 232) },
   ];
 }
 
@@ -39,6 +51,13 @@ export function wirePath(from: Box, to: Box) {
   const y1 = from.y + from.height / 2;
   const x2 = to.x;
   const y2 = to.y + to.height / 2;
+  // A wire past another tile changes height in the free gap, not behind the tile.
+  if (x2 - x1 > 200 && y1 !== y2) {
+    const gap = 104;
+    return y2 > y1
+      ? `M${x1} ${y1}C${x1 + gap * 0.6} ${y1} ${x1 + gap * 0.3} ${y2} ${x1 + gap} ${y2}H${x2}`
+      : `M${x1} ${y1}H${x2 - gap}C${x2 - gap * 0.3} ${y1} ${x2 - gap * 0.6} ${y2} ${x2} ${y2}`;
+  }
   const bend = Math.max(46, (x2 - x1) * 0.5);
   return `M${x1} ${y1}C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}`;
 }

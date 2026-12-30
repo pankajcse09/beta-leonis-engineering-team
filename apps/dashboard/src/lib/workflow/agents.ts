@@ -42,13 +42,13 @@ export const AGENT_PROFILES: Record<string, AgentProfile> = {
     icon: AGENT_ICONS.code_reviewer,
     tint: "#f0abfc",
     inputs: ["Source code from the developer (read-only)"],
-    outputs: ["Review report with security and quality findings", "List of required changes"],
+    outputs: ["Findings with their cause, for the Orchestrator to route", "OWASP Top 10 checklist", "Risk rating"],
   },
   qa_engineer: {
     icon: AGENT_ICONS.qa_engineer,
     tint: "#86efac",
     inputs: ["Source code from the developer", "Acceptance criteria"],
-    outputs: ["Test plan", "Automated tests", "Test execution report", "Defect reports"],
+    outputs: ["Test plan", "Automated tests", "Test execution report", "Findings with their cause"],
   },
   devops_engineer: {
     icon: AGENT_ICONS.devops_engineer,

@@ -8,12 +8,14 @@ import {
   PLAN_GATE,
   REQUIREMENTS_GATE,
   buildGraph,
+  emptyTask,
   focusNode,
   liveSnapshot,
   nodeStates,
+  orchestratorStatus,
   type NodeState,
 } from "../lib/workflow/graph";
-import { demoRun, effectsFor, replaySteps, snapshotAt } from "../lib/workflow/replay";
+import { demoRun, effectsFor, guardId, replaySteps, snapshotAt } from "../lib/workflow/replay";
 import { AgentWorkflow } from "../pages/AgentWorkflow";
 import { stubFetch } from "./fixtures";
 
@@ -76,8 +78,18 @@ describe("workflow graph", () => {
         `demo-ops->${END}`,
       ].sort(),
     );
-    expect(graph.byId.get("demo-review")!.lane).toBe(-1);
-    expect(graph.byId.get("demo-qa")!.lane).toBe(1);
+    // They run one after another, so each has its own column under the rail.
+    const [review, qa] = ["demo-review", "demo-qa"].map((id) => graph.byId.get(id)!);
+    expect(qa.x).toBeGreaterThan(review.x + review.width);
+    // The Orchestrator reaches every agent and sits above all of them.
+    const { orchestrator: rail } = graph;
+    expect(rail.targets).toHaveLength(6);
+    for (const id of rail.targets) {
+      const tile = graph.byId.get(id)!;
+      expect(tile.x).toBeGreaterThan(rail.x);
+      expect(tile.x + tile.width).toBeLessThan(rail.x + rail.width);
+      expect(tile.y).toBeGreaterThan(rail.y + rail.height);
+    }
   });
 
   it("draws manual plans without a gate, repeats agents, and drops redundant wires", () => {
@@ -116,6 +128,23 @@ describe("workflow state", () => {
     ).toBe("review");
   });
 
+  it("keeps a result with the security gate until the Orchestrator has decided", () => {
+    const item = plan();
+    const graph = buildGraph(item, tasks, name);
+    const ended = [execution("t-impl", { status: "awaiting_review" })];
+    const look = (gate: "checking" | "passed" | "stopped", reason: string | null = null) => {
+      const history = { "t-impl": { ...emptyTask(), gate } };
+      const snapshot = liveSnapshot(plan({ auto_paused_reason: reason }), tasks, ended, history, []);
+      const states = nodeStates(graph, snapshot);
+      return [states["t-impl"], orchestratorStatus(graph, states, snapshot).text];
+    };
+    expect(look("checking")).toEqual(["checking", "Checking the developer's result"]);
+    expect(look("passed")).toEqual(["checking", "Checking the developer's result"]);
+    expect(look("passed", "t-impl reported a CRITICAL finding")).toEqual(["error", "Stopped. Waiting for you"]);
+    expect(look("passed", "You stopped t-impl during automatic execution.")[0]).toBe("review");
+    expect(look("stopped", "Guardrails stopped t-impl. Possible secrets")[0]).toBe("error");
+  });
+
   it("holds queued tasks behind an unapproved requirements gate", () => {
     const item = plan({ requirements_state: "pending_review" });
     const queued = [tasks[0], task("t-arch", "solution_architect", ["t-req"], "queued")];
@@ -132,16 +161,48 @@ describe("replay", () => {
     const graph = buildGraph(demo.plan, demo.tasks, name);
     const seen = new Set<NodeState>();
     let states: Record<string, NodeState> = {};
-    for (const count of replaySteps(demo.events)) {
+    for (const count of replaySteps(demo.events, true)) {
       states = nodeStates(graph, snapshotAt(demo.plan, demo.tasks, demo.events, count));
       Object.values(states).forEach((value) => seen.add(value));
     }
-    expect([...seen].sort()).toEqual(["completed", "error", "idle", "queued", "review", "running"]);
+    expect([...seen].sort()).toEqual(["checking", "completed", "error", "idle", "queued", "review", "running"]);
     expect(Object.values(states).every((value) => value === "completed")).toBe(true);
   });
 
-  it("sends a hand-off along every wire that unlocks a task", () => {
+  it("moves reports and orders through the Orchestrator only", () => {
     const graph = buildGraph(demo.plan, demo.tasks, name);
+    const effects = (type: string, id: string) =>
+      effectsFor(demo.events.find((item) => item.event_type === type && item.task_id === id)!, graph);
+    expect(effects("claude_task_session_ended", "demo-impl")).toEqual([{ type: "report", from: "demo-impl" }]);
+    expect(effects("guardrails_passed", "demo-arch")).toEqual([{ type: "burst", node: guardId("demo-arch"), tone: "done" }]);
+    expect(effects("task_sent_back", "demo-impl")).toEqual([{ type: "dispatch", to: "demo-impl", rework: true }]);
+    expect(effects("dependency_satisfied", "demo-ops")).toEqual([]);
+  });
+
+  it("shows what was sent back, to whom, and clears it when it is fixed", () => {
+    const graph = buildGraph(demo.plan, demo.tasks, name);
+    const sent = demo.events.findLastIndex((item) => item.event_type === "task_sent_back");
+    const at = (count: number) => {
+      const snapshot = snapshotAt(demo.plan, demo.tasks, demo.events, count);
+      return { snapshot, hub: orchestratorStatus(graph, nodeStates(graph, snapshot), snapshot) };
+    };
+    const { snapshot, hub } = at(sent + 3); // with the tasks that build on it held again
+    expect(snapshot.tasks["demo-impl"]).toMatchObject({ rounds: 2, gate: "none", feedback: expect.stringMatching(/discount/) });
+    expect(snapshot.tasks["demo-review"]).toMatchObject({ status: "blocked", gate: "none", resultReady: false });
+    expect(hub).toEqual({ state: "active", text: "Sent back to the developer" });
+    const { snapshot: end } = at(demo.events.length);
+    expect(end.tasks["demo-impl"]).toMatchObject({ status: "completed", gate: "passed", feedback: null, rounds: 2 });
+  });
+
+  it("waits for the human after a stop and goes on after their decision", () => {
+    const index = demo.events.findIndex((item) => item.event_type === "auto_chain_paused");
+    const reason = (count: number) => snapshotAt(demo.plan, demo.tasks, demo.events, count).pausedReason;
+    expect(reason(index + 1)).toMatch(/Possible secrets/);
+    expect(reason(index + 2)).toBeNull();
+  });
+
+  it("sends a hand-off along every wire that unlocks a task on manual plans", () => {
+    const graph = buildGraph(plan({ workflow_mode: "manual" }), demo.tasks, name);
     const event = demo.events.find((item) => item.event_type === "dependency_satisfied" && item.task_id === "demo-ops")!;
     expect(effectsFor(event, graph)).toEqual([
       { type: "handoff", from: "demo-review", to: "demo-ops" },
@@ -161,6 +222,7 @@ describe("Agent Workflow page", () => {
   });
 
   const actions = () => ({
+    onOpenOrchestrator: vi.fn(),
     onOpenQueue: vi.fn(),
     onOpenApprovals: vi.fn(),
     onOpenRequirements: vi.fn(),
@@ -187,8 +249,8 @@ describe("Agent Workflow page", () => {
     const panel = screen.getByRole("complementary", { name: "Software Developer details" });
     expect(within(panel).getByText(/no database/)).toBeTruthy();
     expect(within(panel).getByText("Application source code")).toBeTruthy();
-    await user.click(within(panel).getByRole("button", { name: /Open Execution Queue/ }));
-    expect(props.onOpenQueue).toHaveBeenCalled();
+    await user.click(within(panel).getByRole("button", { name: /Open Orchestrator/ }));
+    expect(props.onOpenOrchestrator).toHaveBeenCalled();
   });
 
   it("offers the labelled demo when there are no plans, without calling the API", () => {
