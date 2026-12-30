@@ -28,6 +28,36 @@ class WorkflowPolicyTests(unittest.TestCase):
         # A marker mentioned mid-sentence does not count.
         self.assertIsNone(wf.parse_result_status("Write BETA-LEONIS-STATUS: COMPLETE at the end")[0])
 
+    def test_parse_result_risk(self):
+        self.assertEqual(wf.parse_result_risk(None), (None, ""))
+        self.assertEqual(wf.parse_result_risk("The risk is HIGH"), (None, ""))
+        self.assertEqual(wf.parse_result_risk("BETA-LEONIS-RISK: NONE\nBETA-LEONIS-STATUS: COMPLETE"), ("NONE", ""))
+        self.assertEqual(
+            wf.parse_result_risk("beta-leonis-risk: high: SQL injection\nBETA-LEONIS-STATUS: COMPLETE"),
+            ("HIGH", "SQL injection"),
+        )
+        # The highest line wins, so a later mild line cannot hide it.
+        self.assertEqual(
+            wf.parse_result_risk("BETA-LEONIS-RISK: CRITICAL - open admin API\nBETA-LEONIS-RISK: LOW"),
+            ("CRITICAL", "open admin API"),
+        )
+        # An invented level is not a rating.
+        self.assertIsNone(wf.parse_result_risk("BETA-LEONIS-RISK: ACCEPTABLE")[0])
+
+    def test_risk_stop_reason(self):
+        review = task("code_reviewer", task_id="p-review")
+        for level in ("NONE", "LOW", "MEDIUM"):
+            self.assertIsNone(wf.risk_stop_reason(review, f"BETA-LEONIS-RISK: {level}"))
+        for level in ("HIGH", "CRITICAL"):
+            self.assertEqual(
+                wf.risk_stop_reason(review, f"BETA-LEONIS-RISK: {level}: data loss"),
+                f"p-review reported {level} risk: data loss",
+            )
+        # No rating stops the chain too.
+        self.assertIn("without a valid 'BETA-LEONIS-RISK'", wf.risk_stop_reason(review, "All good."))
+        # Only the reviewer has to rate risk.
+        self.assertIsNone(wf.risk_stop_reason(task("developer"), "BETA-LEONIS-RISK: HIGH"))
+
     def test_requirements_state(self):
         self.assertEqual(wf.requirements_state({"workflow_mode": None}, {}), wf.REQ_NOT_APPLICABLE)
         self.assertEqual(wf.requirements_state(self.gated, {}), wf.REQ_NOT_REQUIRED)

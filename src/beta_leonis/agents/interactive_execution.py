@@ -467,6 +467,11 @@ class InteractiveExecutionService:
                     f"Continue the Beta Leonis task described in {relative}/TASK.md. "
                     f"Update {relative}/RESULT.md as your last action, ending with "
                     "'BETA-LEONIS-STATUS: COMPLETE' (or 'BETA-LEONIS-STATUS: BLOCKED: <reason>'), then stop."
+                    + (
+                        " Keep the 'BETA-LEONIS-RISK:' line directly above it up to date."
+                        if policy.key in wf.RISK_AGENTS
+                        else ""
+                    )
                 )
                 args = ["--continue", *policy.build_args(prompt, build_execution_system_append(policy))]
 
@@ -590,7 +595,13 @@ class InteractiveExecutionService:
         status, note = wf.parse_result_status(content)
         clean_exit = terminal.auto_finish or (terminal.exit_code == 0 and not terminal.stop_requested)
 
-        if status == "COMPLETE" and clean_exit:
+        risk_stop = wf.risk_stop_reason(task, content) if status == "COMPLETE" and clean_exit else None
+
+        if risk_stop:
+            # The task stays open, so dependants remain blocked until the
+            # human accepts the result or sends it back.
+            reason = risk_stop
+        elif status == "COMPLETE" and clean_exit:
             summary = (content or "").strip()
             if len(summary) > 7900:
                 summary = summary[:7900] + "\n…(truncated; full text in RESULT.md)"

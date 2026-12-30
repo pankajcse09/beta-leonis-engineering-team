@@ -143,6 +143,12 @@ flow:
   review in the Execution Queue (submit, fail and retry, or cancel). Then
   click **Resume** on the chain banner. You can also **Pause** the chain at any
   time; a running task is allowed to finish.
+- **A risky review stops the chain.** The Code Reviewer also writes
+  `BETA-LEONIS-RISK: NONE`, `LOW`, `MEDIUM`, `HIGH: <reason>` or
+  `CRITICAL: <reason>` above its status line. `HIGH`, `CRITICAL` or a missing
+  line pauses the chain even when the review is COMPLETE, so QA does not start.
+  To accept the risk, submit the review and click **Resume**. Otherwise fix the
+  code, mark the review failed, retry it, then resume.
 - High-risk tasks inside the chain are acknowledged by your requirements
   approval. DevOps tasks are never started automatically.
 - Set `DEFAULT_WORKFLOW_MODE=manual` to import new plans with the fully manual
@@ -656,6 +662,8 @@ workspaces/       planning and project workspaces (git-ignored)
 - Automatic completion relies on the agent writing the
   `BETA-LEONIS-STATUS: COMPLETE` line honestly. Review the results of the
   automatic chain, at the latest before running the DevOps tasks.
+- The risk stop relies on the Code Reviewer rating its findings honestly. It
+  catches risks the reviewer reports, not risks the reviewer misses.
 - In development, React StrictMode can log a harmless "WebSocket closed before
   the connection is established" warning.
 - The dashboard bundle is about 630 KB, which triggers a Vite chunk-size
