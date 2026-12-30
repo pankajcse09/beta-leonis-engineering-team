@@ -17,8 +17,12 @@ import {
   LocateFixed,
   Maximize2,
   Minus,
+  Network,
   PackageCheck,
   Plus,
+  Shield,
+  ShieldAlert,
+  ShieldCheck,
   Stamp,
   SquareTerminal,
   UserRound,
@@ -29,10 +33,17 @@ import {
 
 import type { ActivityEvent } from "../../api";
 import { AGENT_PROFILES } from "../../lib/workflow/agents";
-import type { GraphNode, NodeState, WorkflowGraph, WorkflowSnapshot } from "../../lib/workflow/graph";
-import { effectsFor } from "../../lib/workflow/replay";
+import {
+  orchestratorStatus,
+  type GateResult,
+  type GraphNode,
+  type NodeState,
+  type WorkflowGraph,
+  type WorkflowSnapshot,
+} from "../../lib/workflow/graph";
+import { effectsFor, guardId } from "../../lib/workflow/replay";
 import { WorkflowFx, type FxTile } from "./fx";
-import { ORCHESTRATOR_BOX, dropPath, toolBoxes, wirePath, type Box } from "./geometry";
+import { GUARD_SIZE, dropPath, guardBox, spokePath, toolBoxes, wirePath, type Box } from "./geometry";
 import { STATE_LABELS } from "./labels";
 
 export interface WorkflowCanvasHandle {
@@ -47,14 +58,22 @@ const TOOL_INFO: Record<string, { label: string; icon: LucideIcon }> = {
   result: { label: "RESULT.md", icon: FileCheck2 },
 };
 
-const ORCHESTRATOR = "orchestrator";
-
 /** Leave room for the tool's caption, so the next wire starts past it. */
-const withLabel = (box: Box, lane: number): Box => ({
-  ...box,
-  y: lane < 0 ? box.y - 32 : box.y,
-  height: box.height + 32,
-});
+const withLabel = (box: Box): Box => ({ ...box, height: box.height + 32 });
+
+const GUARD_INFO: Record<GateResult, { label: string; icon: LucideIcon }> = {
+  none: { label: "not checked yet", icon: Shield },
+  checking: { label: "checking", icon: Shield },
+  passed: { label: "passed", icon: ShieldCheck },
+  stopped: { label: "stopped", icon: ShieldAlert },
+};
+const RAIL_LABEL = 440;
+
+function spokeClass(state: NodeState, feedback: string | null | undefined) {
+  if (state === "checking") return " live inward";
+  if (feedback && (state === "running" || state === "queued")) return " live rework";
+  return state === "running" ? " live" : "";
+}
 
 function tileIcon(node: GraphNode): { icon: LucideIcon; tint: string } {
   if (node.kind === "trigger") return { icon: UserRound, tint: "#fdba74" };
@@ -72,6 +91,7 @@ export function WorkflowCanvas({
   selectedId,
   onSelect,
   panelOpen,
+  onOpenOrchestrator,
   children,
 }: {
   ref: Ref<WorkflowCanvasHandle>;
@@ -82,6 +102,8 @@ export function WorkflowCanvas({
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   panelOpen: boolean;
+  /** Only when the Orchestrator page manages the plan on show. */
+  onOpenOrchestrator?: () => void;
   children?: ReactNode;
 }) {
   const stage = useRef<HTMLDivElement>(null);
@@ -110,12 +132,24 @@ export function WorkflowCanvas({
   };
   const litKey = Object.keys(toolLit).filter((id) => toolLit[id]).join(",");
 
-  const orchestratorBox = { ...graph.orchestrator, ...ORCHESTRATOR_BOX };
-  const activeDispatch = graph.orchestrator.targets.find(
-    // On gated plans you can still start a task yourself; the chain did not send that one.
-    (id) => states[id] === "running" && (!graph.orchestrator.automatic || snapshot.tasks[id]?.automatic),
+  const rail = graph.orchestrator;
+  const status = orchestratorStatus(graph, states, snapshot);
+  // The rail is wider than the view, so its label stays with the tile in focus.
+  const railLabel = Math.max(
+    16,
+    Math.min(rail.width - RAIL_LABEL - 16, centre.x + centre.width / 2 - RAIL_LABEL / 2 - rail.x),
   );
-  const chainState = snapshot.pausedReason ? "paused" : activeDispatch ? "active" : "standby";
+  const guards = useMemo(
+    () =>
+      rail.automatic
+        ? rail.targets
+            .map((id) => graph.byId.get(id)!)
+            // The requirements are checked by you at their own gate.
+            .filter((node) => node.agentId !== "product_manager")
+            .map((node) => ({ node, box: guardBox(rail, node) }))
+        : [],
+    [graph, rail],
+  );
 
   // Engine lifecycle.
   useEffect(() => {
@@ -156,8 +190,9 @@ export function WorkflowCanvas({
       });
     }
     for (const tool of tools) tiles.set(`tool:${tool.id}`, { ...tool, radius: tool.round ? tool.width / 2 : 13 });
+    for (const { node, box } of guards) tiles.set(guardId(node.id), { ...box, radius: GUARD_SIZE / 2 });
     engine.current?.setTiles(tiles);
-  }, [graph, tools]);
+  }, [graph, tools, guards]);
 
   useEffect(() => {
     engine.current?.setBurning([
@@ -174,12 +209,15 @@ export function WorkflowCanvas({
   // The camera follows the work, or shows the tile that was picked.
   useEffect(() => {
     if (!following && !selectedId) return;
-    const side = centre.lane < 0 ? -1 : 1;
     const width = stage.current?.clientWidth ?? 1000;
-    const zoom = width < 720 ? 0.78 : 1;
-    const drop = centre.taskId ? 122 * side : 0;
+    const height = stage.current?.clientHeight ?? 700;
+    // Fit the rail above the agent and the tools below it.
+    const zoom = Math.max(0.74, Math.min(1, height / 760, width / 760));
+    // Tiles on a lower step stay lower in the view, so the rail is still visible.
+    const middle = centre.y + centre.height / 2;
+    const y = centre.taskId ? 44 + middle * 0.3 : middle;
     const shift = panelOpen && width > 900 ? 170 / zoom : 0;
-    engine.current?.lookAt(centre.x + centre.width / 2 + shift, centre.y + centre.height / 2 + drop, zoom);
+    engine.current?.lookAt(centre.x + centre.width / 2 + shift, y, zoom);
   }, [centre, following, selectedId, panelOpen]);
 
   useImperativeHandle(
@@ -248,8 +286,8 @@ export function WorkflowCanvas({
               <path
                 key={id}
                 data-wire={`dispatch->${id}`}
-                className={`wf-link${id === activeDispatch ? " live" : ""}`}
-                d={dropPath(orchestratorBox, graph.byId.get(id)!)}
+                className={`wf-link${spokeClass(states[id], snapshot.tasks[id]?.feedback)}`}
+                d={spokePath(rail, graph.byId.get(id)!)}
               />
             ))}
             {toolOwner &&
@@ -257,7 +295,7 @@ export function WorkflowCanvas({
                 <path
                   key={tool.id}
                   className={`wf-link tool${toolLit[tool.id] ? " live" : ""}${tool.id === "instructions" ? " inward" : ""}`}
-                  d={dropPath(tool.id === "result" ? withLabel(tools[1], toolOwner.lane) : toolOwner, tool)}
+                  d={dropPath(tool.id === "result" ? withLabel(tools[1]) : toolOwner, tool)}
                 />
               ))}
             {graph.edges.map((edge) => (
@@ -272,29 +310,28 @@ export function WorkflowCanvas({
           </svg>
 
           <div
-            className={`wf-tile orchestrator ${chainState}`}
-            style={{ left: orchestratorBox.x, top: orchestratorBox.y, width: orchestratorBox.width, height: orchestratorBox.height }}
-            data-node={ORCHESTRATOR}
+            className={`wf-rail ${status.state}`}
+            style={{ left: rail.x, top: rail.y, width: rail.width, height: rail.height }}
           >
-            {graph.orchestrator.automatic ? <Workflow size={24} /> : <UserRound size={24} />}
-            <span>
-              <strong>{graph.orchestrator.automatic ? "Auto-chain" : "Execution queue"}</strong>
-              <small>
-                {chainState === "paused"
-                  ? "Paused"
-                  : !graph.orchestrator.automatic
-                    ? "You start each task"
-                    : chainState === "active"
-                      ? "Running a task"
-                      : "Standing by"}
-              </small>
-            </span>
+            <button
+              type="button"
+              className="wf-rail-label"
+              style={{ width: RAIL_LABEL, transform: `translateX(${railLabel}px)` }}
+              disabled={!onOpenOrchestrator}
+              title={onOpenOrchestrator ? "Open the Orchestrator" : undefined}
+              onClick={onOpenOrchestrator}
+            >
+              {rail.automatic ? <Network size={22} /> : <UserRound size={22} />}
+              <strong>{rail.automatic ? "Orchestrator" : "Execution queue"}</strong>
+              <small>{status.text}</small>
+            </button>
           </div>
 
           {graph.nodes.map((node) => {
             const state = states[node.id];
             const { icon: Icon, tint } = tileIcon(node);
             const wide = node.kind === "agent";
+            const task = node.taskId ? snapshot.tasks[node.taskId] : undefined;
             return (
               <button
                 key={node.id}
@@ -321,6 +358,11 @@ export function WorkflowCanvas({
                     <small>{node.detail}</small>
                   </span>
                 )}
+                {Boolean(task?.rounds) && (
+                  <span className="wf-rounds" title={`Sent back ${task!.rounds} time${task!.rounds > 1 ? "s" : ""}`}>
+                    Round {task!.rounds + 1}
+                  </span>
+                )}
                 {state === "completed" && (
                   <i className="wf-mark">
                     <Check size={11} strokeWidth={3.4} />
@@ -341,13 +383,31 @@ export function WorkflowCanvas({
             );
           })}
 
+          {guards.map(({ node, box }) => {
+            const gate = snapshot.tasks[node.id]?.gate ?? "none";
+            const { label, icon: Icon } = GUARD_INFO[gate];
+            return (
+              <div
+                key={node.id}
+                className={`wf-guard ${gate}`}
+                data-guard={node.id}
+                style={{ left: box.x, top: box.y, width: box.width, height: box.height }}
+                role="img"
+                aria-label={`Security gate for ${node.label}: ${label}`}
+                title={`Security gate: ${label}`}
+              >
+                <Icon size={20} strokeWidth={2} />
+              </div>
+            );
+          })}
+
           {tools.map((tool) => {
             const info = TOOL_INFO[tool.id];
             const label = headless && tool.id === "result" ? "Requirements" : info.label;
             return (
               <div
                 key={tool.id}
-                className={`wf-tool${tool.round ? " round" : ""}${toolLit[tool.id] ? " live" : ""}${toolOwner && toolOwner.lane < 0 ? " above" : ""}`}
+                className={`wf-tool${tool.round ? " round" : ""}${toolLit[tool.id] ? " live" : ""}`}
                 data-tool={tool.id}
                 style={{ left: tool.x, top: tool.y, width: tool.width, height: tool.height }}
               >

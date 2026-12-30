@@ -298,9 +298,14 @@ theme); the stylesheets reference them with `var(--c-…)`.
 
 **Agent Workflow** draws the selected plan from its real tasks and dependencies.
 
-- **Live** follows the plan: new events are read every 1.5 seconds. An orange
-  light travels along a wire when a task is handed on; blue marks the tools the
-  working agent is using.
+- **Orchestrator rail.** The bar above the agents says what the Orchestrator is
+  doing. An orange light going down starts an agent, a blue light going up is its
+  report, and a yellow light going down sends work back to be fixed. The grey
+  wires between agents show the order of the work, not messages between them.
+- **Shields** are the security gate: blue while checking, green when passed, red
+  when stopped. A yellow **Round 2** label means the task was sent back once.
+- **Live** follows the plan: new events are read every 1.5 seconds. Blue tools
+  under an agent are the ones it is using.
 - **Replay** plays back the plan's recorded events (the first 500) with a
   timeline and speed control. Nothing is run again.
 - **Demo** plays a made-up run. It never contacts the API.
@@ -313,9 +318,10 @@ theme); the stylesheets reference them with `var(--c-…)`.
 | Idle | Waiting for earlier work or an approval |
 | Ready | Queued; can be started |
 | Running | A Claude Code session is working on it |
+| Being checked | The session ended; the security gate and the Orchestrator are looking at the result |
 | Needs you | An approval is due, or a session ended (or was lost) and needs review |
 | Completed | Finished |
-| Error | Failed, or reported BLOCKED and paused the chain |
+| Error | Failed, reported BLOCKED, or stopped by the security gate or a critical finding |
 
 With *reduce motion* switched on in your operating system, states still change
 but the travelling lights and camera moves are off.

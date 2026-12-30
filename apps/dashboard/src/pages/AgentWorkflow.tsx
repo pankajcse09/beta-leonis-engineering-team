@@ -12,6 +12,7 @@ import {
   REQUIREMENTS_GATE,
   buildGraph,
   focusNode,
+  isGated,
   liveSnapshot,
   nodeStates,
   pauseProblem,
@@ -20,7 +21,7 @@ import {
   type WorkflowGraph,
   type WorkflowSnapshot,
 } from "../lib/workflow/graph";
-import { demoRun, isVisible, openProblems, replaySteps, snapshotAt } from "../lib/workflow/replay";
+import { demoRun, isVisible, replaySteps, snapshotAt, stepEvent, taskHistory } from "../lib/workflow/replay";
 import { useLivePlan } from "../lib/workflow/useLivePlan";
 
 import "../components/workflow/workflow.css";
@@ -37,11 +38,15 @@ const STEP_MS: Record<string, number> = {
   requirements_version_ready: 1900,
   dependency_satisfied: 1700,
   task_claimed: 2100,
-  auto_chain_paused: 2600,
+  claude_task_session_ended: 1500,
+  guardrails_stopped: 2200,
+  auto_chain_paused: 3000,
+  task_sent_back: 2600,
 };
 
 export interface AgentWorkflowProps {
   plans: PlanSummaryItem[];
+  onOpenOrchestrator: () => void;
   onOpenQueue: () => void;
   onOpenApprovals: (planId: string) => void;
   onOpenRequirements: () => void;
@@ -90,7 +95,8 @@ export function AgentWorkflow(props: AgentWorkflowProps) {
     return buildGraph(parsed.plan, parsed.tasks, agentName);
   }, [shape]);
 
-  const steps = useMemo(() => replaySteps(events), [events]);
+  const automatic = Boolean(plan && isGated(plan));
+  const steps = useMemo(() => replaySteps(events, automatic), [events, automatic]);
   const last = steps.length - 1;
   const position = Math.min(step, last);
   const running = mode !== "live" && playing && position < last;
@@ -98,7 +104,7 @@ export function AgentWorkflow(props: AgentWorkflowProps) {
   const snapshot = useMemo<WorkflowSnapshot | null>(() => {
     if (!plan || !tasks) return null;
     if (mode !== "live") return snapshotAt(plan, tasks, events, steps[position]);
-    return liveSnapshot(plan, tasks, executions ?? [], openProblems(plan, tasks, events), live.sessions);
+    return liveSnapshot(plan, tasks, executions ?? [], taskHistory(plan, tasks, events), live.sessions);
   }, [plan, tasks, executions, events, live.sessions, mode, steps, position]);
 
   // A task added between two polls must not reach a graph without it.
@@ -106,7 +112,7 @@ export function AgentWorkflow(props: AgentWorkflowProps) {
 
   useEffect(() => {
     if (!running) return;
-    const current = events[steps[position] - 1];
+    const current = stepEvent(events, steps[position], automatic);
     const timer = window.setTimeout(
       () => {
         setStep(position + 1);
@@ -115,7 +121,7 @@ export function AgentWorkflow(props: AgentWorkflowProps) {
       (STEP_MS[current?.event_type ?? ""] ?? 1100) / speed,
     );
     return () => window.clearTimeout(timer);
-  }, [running, position, events, steps, speed]);
+  }, [running, position, events, steps, speed, automatic]);
 
   const changeMode = (next: Mode) => {
     canvas.current?.reset();
@@ -141,7 +147,7 @@ export function AgentWorkflow(props: AgentWorkflowProps) {
   const selected = selectedId ? graph?.byId.get(selectedId) : undefined;
   const focusId = graph && states ? focusNode(graph, states) : "";
   const complete = snapshot ? Object.values(snapshot.tasks).filter((task) => task.status === "completed").length : 0;
-  const currentEvent = events[steps[position] - 1];
+  const currentEvent = stepEvent(events, steps[position], automatic);
   const shown = (mode === "live" ? events : events.slice(0, steps[position])).filter(isVisible).slice(-4).reverse();
   const taskById = new Map((tasks ?? []).map((task) => [task.task_id, task]));
 
@@ -168,6 +174,7 @@ export function AgentWorkflow(props: AgentWorkflowProps) {
           selectedId={selected ? selectedId : null}
           onSelect={setSelectedId}
           panelOpen={Boolean(selected)}
+          onOpenOrchestrator={mode === "live" && automatic ? props.onOpenOrchestrator : undefined}
         >
           <div className="wf-bar wf-source">
             <div className="wf-modes" role="radiogroup" aria-label="Data shown">
@@ -317,6 +324,10 @@ function describe(node: GraphNode, state: NodeState, snapshot: WorkflowSnapshot)
       return snapshot.requirements === "pending" && node.agentId === "product_manager"
         ? "The requirements are ready for you to approve."
         : `${node.label}'s session has ended. Review the result: ${node.detail}`;
+    if (state === "checking") return `The Orchestrator is checking the ${node.label}'s result.`;
+    const feedback = snapshot.tasks[node.taskId]?.feedback;
+    if (feedback && (state === "running" || state === "queued"))
+      return `${node.label} ${state === "running" ? "is fixing" : "has to fix"}: ${feedback}`;
     if (state === "running") return `${node.label} is working on: ${node.detail}`;
     if (state === "queued") return `${node.label} is ready to start: ${node.detail}`;
   }
@@ -356,6 +367,8 @@ function NodePanel({
   const problem = task && (snapshot.tasks[task.task_id]?.problem ?? pauseProblem(task.task_id, snapshot.pausedReason) ?? (live ? task.last_error : null));
   const before = graph.edges.filter((edge) => edge.to === node.id).map((edge) => edge.from);
   const after = graph.edges.filter((edge) => edge.from === node.id).map((edge) => edge.to);
+  const gated = isGated(plan);
+  const snap = task && snapshot.tasks[task.task_id];
   const managed = plan.workflow_mode === "business_gated" && node.agentId === "product_manager";
 
   let action: { label: string; run: () => void } | null = null;
@@ -367,6 +380,7 @@ function NodePanel({
           ? { label: "Open Requirements Review", run: actions.onOpenRequirements }
           : { label: "Open Approval Center", run: () => actions.onOpenApprovals(plan.plan_id) };
     else if (node.id === "planner" && plan.status === "draft") action = { label: "Open Plan Builder", run: () => actions.onOpenBuilder(plan.plan_id) };
+    else if (task && gated && ["queued", "review", "error"].includes(state)) action = { label: "Open Orchestrator", run: actions.onOpenOrchestrator };
     else if (task && ["queued", "running", "review", "error"].includes(state)) action = { label: "Open Execution Queue", run: actions.onOpenQueue };
   }
 
@@ -402,7 +416,13 @@ function NodePanel({
 
       {problem && <p className="wf-problem">{problem}</p>}
       {node.id === PLAN_GATE && <p>Nothing runs until you approve the plan.</p>}
-      {node.id === REQUIREMENTS_GATE && <p>Your approval starts the automatic chain: architect, developer, reviewer and QA.</p>}
+      {node.id === REQUIREMENTS_GATE && <p>After your approval the Orchestrator runs the architect, developer, reviewer and QA by itself.</p>}
+
+      {snap?.feedback && (
+        <p className="wf-feedback">
+          <strong>To fix{snap.rounds > 0 && ` (round ${snap.rounds + 1})`}:</strong> {snap.feedback}
+        </p>
+      )}
 
       {profile && (
         <div className="wf-io">
@@ -418,7 +438,16 @@ function NodePanel({
       )}
 
       {links("Waits for", before)}
-      {links("Hands off to", after)}
+      {links("Next", after)}
+
+      {snap && gated && snap.gate !== "none" && (
+        <dl>
+          <div>
+            <dt>Security gate</dt>
+            <dd>{humanize(snap.gate)}</dd>
+          </div>
+        </dl>
+      )}
 
       {task && live && (
         <dl>
@@ -435,7 +464,7 @@ function NodePanel({
           {execution && (
             <div>
               <dt>Started by</dt>
-              <dd>{execution.mode === "auto" ? "Auto-chain" : execution.mode === "headless" ? "Automatic" : "You"}</dd>
+              <dd>{execution.mode === "auto" ? "Orchestrator" : execution.mode === "headless" ? "Automatic" : "You"}</dd>
             </div>
           )}
           {execution && (
